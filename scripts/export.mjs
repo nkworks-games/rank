@@ -1,7 +1,10 @@
 // 表の中身を受け取り → 確かめ前の記録を再生して確かめ → 結果を返し → 公開用のファイルを作る
 // 変わっていなければ（rev が同じなら）出さない。GitHub Actions から呼ぶ。合言葉は環境変数 EXPORT_KEY
 import fs from 'node:fs';
-const SITE = process.env.RANK_SITE || 'https://nkworks-games.com', KEY = process.env.EXPORT_KEY, OUT = process.env.RANK_OUT || 'site';
+const SITE = process.env.RANK_SITE || 'https://nkworks-games.com', OUT = process.env.RANK_OUT || 'site';
+// 受付係への身分証：GitHub Actions の中では GitHub が出す身分証（OIDC）。手元の試験では EXPORT_KEY
+let KEY = process.env.EXPORT_KEY;
+if (process.env.ACTIONS_ID_TOKEN_REQUEST_URL) KEY = (await fetch(process.env.ACTIONS_ID_TOKEN_REQUEST_URL + '&audience=nkw-rank', { headers: { authorization: 'bearer ' + process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN } }).then((r) => r.json())).value;
 const out = (k, v) => { if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`); console.log(`${k}=${v}`); };
 const api = (p, body) => fetch(SITE + '/api/rank/' + p, { method: body ? 'POST' : 'GET', headers: { authorization: 'Bearer ' + KEY, 'content-type': 'application/json', 'user-agent': 'nkw-rank-actions' }, body: body ? JSON.stringify(body) : undefined }).then(async (r) => { if (!r.ok) throw new Error(p + ' ' + r.status); return r.json(); });
 let data = await api('export');

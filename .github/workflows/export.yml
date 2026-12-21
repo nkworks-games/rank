@@ -1,0 +1,39 @@
+# ランキングの書き出し。受付係（Cloudflare）が、記録が変わった時だけ呼ぶ。10分ごとの予備もある
+name: rank-export
+on:
+  repository_dispatch:
+    types: [rank-export]
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]   # 置き場の中身を変えた時も、すぐ書き出し直す（最初の1回もこれで動く）
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: rank-export
+  cancel-in-progress: false
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - id: ex
+        run: node scripts/export.mjs
+      - if: steps.ex.outputs.skip != 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - if: steps.ex.outputs.skip != 'true'
+        id: deploy
+        uses: actions/deploy-pages@v4
