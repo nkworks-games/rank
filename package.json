@@ -1,0 +1,7 @@
+{
+  "name": "nkw-rank",
+  "private": true,
+  "type": "module",
+  "description": "N.K. Works ランキングの書き出し（GitHub Actions で動かす）",
+  "dependencies": { "planck": "1.5.1" }
+}
