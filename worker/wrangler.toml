@@ -1,0 +1,17 @@
+# 受付係の設定。workers.dev のURLは閉じる（門番を通らずに届く裏口になるため）
+name = "nkw-rank"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+routes = [ { pattern = "nkworks-games.com/api/rank/*", zone_name = "nkworks-games.com" } ]
+
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+GH_REPO = "nkworks-games/rank"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nkw-rank"
+database_id = "64ed2d7a-1a85-4a5f-8efc-687b2e25f1c5"
