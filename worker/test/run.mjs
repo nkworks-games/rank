@@ -107,5 +107,32 @@ e = await exp(); e = await ver(e.games['kono-kori'].pending.map((x) => ({ g: 'ko
 ok('定番：100件をこえたら100位が線', e.games['kono-kori'].all.length === 100 && e.games['kono-kori'].line === e.games['kono-kori'].all[99].v, e.games['kono-kori'].line);
 clock += 864e5; await cron(); ok('2回で終わった切り方ものせられる・4回はだめ', (await sub(950, 7600, { c: cutB.split('_').slice(0, 2).join('_') })).saved === true && (await sub(951, 7600, { c: cutB + '_' + cutB.split('_')[0] })).why === 'value');
 ok('線を断る時に、線の数字を返す（スマホが覚える）', (await sub(952, 6500)).line === 7000);
+// 皿はじき：打数が少ないほど上・同じ打数なら速い方が上・歴代だけ
+const SG = 'sara-hajiki-2', mv = (hits, wait) => Array.from({ length: hits }, (_, i) => (i ? wait : 0).toString(36) + '.' + (-900 + i).toString(36) + '.' + (30).toString(36)).join('_');
+const sv = (hits, wait) => hits * 100000 + Math.round((hits - 1) * wait * 100 / 240) + 20;
+const sara = (i, hits, wait = 60, x = {}) => send({ g: SG, v: sv(hits, wait), c: mv(hits, wait), n: [1, 2], d: dev(i), t: tok(), ...x });
+ok('皿：打数と、打った列の数が合わないと断る', (await sara(1, 12, 60, { v: sv(11, 60) })).why === 'value');
+ok('皿：時間が、打った列と合わないと断る', (await sara(1, 12, 60, { v: 1200010 })).why === 'value');
+ok('皿：人にできない速さの連打は断る', (await sara(1, 12, 5)).why === 'value');
+ok('皿：ありえない少なさ（4打）は断る', (await sara(1, 4)).why === 'value');
+ok('皿：打った列がない・形がちがうと断る', (await sara(1, 12, 60, { c: undefined })).why === 'value' && (await sara(1, 12, 60, { c: '<b>' })).why === 'value');
+ok('皿：始まりの線（中級は20打）より多い打数はのらない', (await sara(1, 21)).why === 'line' && (await sara(1, 20)).saved === true);
+const z1 = await sara(2, 12, 60), z2 = await sara(3, 12, 50), z3 = await sara(4, 11, 100);
+ok('皿：打数が少ない方が上', z3.all.mine.r === 1, z3.all.mine);
+ok('皿：同じ打数なら速い方が上', z2.all.mine.r === 1 && z1.all.mine.r === 1 && (await sara(2, 13)).saved === false, [z1.all.mine.r, z2.all.mine.r]);
+await sara(2, 12, 40);
+e = await exp(); const sp = e.games[SG].pending; ok('皿：確かめ前は公開に出ず、打った列つきで自動処理へ渡る', e.games[SG].all.length === 0 && sp.length === 4 && sp.every((x) => x.c.split('_').length === Math.floor(x.v / 1e5)), sp.length);
+e = await ver(sp.map((x) => ({ g: SG, d: x.d, t: x.t, ok: x.d !== dev(4), v: x.v })));
+ok('皿：再生で合わない1位は消え、残りが順番どおり出る（自己ベストだけ残る）', e.games[SG].all.length === 3 && e.games[SG].all[0].v === sv(12, 40) && e.games[SG].all[1].v === sv(12, 50) && e.games[SG].pending.length === 0, e.games[SG].all.map((x) => x.v));
+ok('皿：確かめた後は、打った列を表から消す（表を太らせない）', !JSON.stringify((await adm({ op: 'list', g: SG })).all).includes('"c"'));
+ok('皿：4つの難易度は別の表', e.games['sara-hajiki-1'].all.length === 0 && e.games['sara-hajiki-1'].line === 1999999 && e.games['sara-hajiki-4'].line === 2599999);
+for (let i = 0; i < 110; i++) await sara(2000 + i, 14, 40 + i);
+e = await exp(); e = await ver(e.games[SG].pending.map((x) => ({ g: SG, d: x.d, t: x.t, ok: true, v: x.v }))); const sl = e.games[SG].line, lastW = 40 + 97; // 上に12打の2人がいるので、14打の98人目が100位
+ok('皿：100件をこえたら100位が線。同じ記録は送れず、少しでも上ならのる', sl === sv(14, lastW) && (await sara(2500, 14, lastW)).why === 'line' && (await sara(2501, 14, lastW - 1)).saved === true, sl);
+{ let q = 0; const p0 = env.DB.prepare; env.DB.prepare = (sql) => { q++; return p0(sql); };
+  for (const k of [1, 2, 3, 4]) await send({ g: 'sara-hajiki-' + k, v: sv(12, 33), c: mv(12, 33), n: [1, 2], d: dev(3000 + k), t: tok() });
+  await sub(960, 9900); await std(960, 9990); e = await exp(); const busy = Object.entries(e.games).filter(([, x]) => x.pending.length).length;
+  const res = Object.entries(e.games).flatMap(([g, x]) => x.pending.map((y) => ({ g, d: y.d, t: y.t, ok: true, v: y.v }))); q = 0; await ver(res);
+  ok('6つの表ぜんぶに確かめ待ちがあっても、表の読み書きは1回50まで', busy === 6 && q <= 40, [busy, q]); env.DB.prepare = p0; }
 console.log(ng ? `\n${ng} 件 NG` : '\n全部OK');
 process.exit(ng ? 1 : 0);

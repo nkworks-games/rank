@@ -13,6 +13,11 @@ const GAMES = {
   'kono-kori': { order: 'high', min: 0, max: 10000, cuts: 3, timeCheck: null, firstLine: 8000, replay: true, boards: 'all' },     // 定番の氷（歴代だけ）
   'kono-kori-day': { order: 'high', min: 0, max: 10000, cuts: 3, timeCheck: null, firstLine: 7000, replay: true, boards: 'day' }, // 今日の氷（毎日0時に形が変わる）
 };
+// 皿はじき（難易度ごとに1つ・歴代だけ）。v は 打数×100000＋1/100秒（1104822＝11打 48.22秒）。小さいほど上。
+// moves：打った時刻と場所の列（max＝打数の上限、gap＝打つ間のいちばん短い刻み、hz＝1秒の刻み）。始まりの線は、段位「一人前」（目標＋5打）まで
+const SARA = (hits) => ({ order: 'low', min: 500000, max: 6099999, moves: { max: 60, gap: 10, hz: 240 }, timeCheck: null, firstLine: hits * 100000 + 99999, replay: true, boards: 'all' });
+[19, 20, 22, 25].forEach((hits, i) => { GAMES['sara-hajiki-' + (i + 1)] = SARA(hits); });
+const KINDS = (g) => (g.boards === 'all' ? ['all'] : g.boards === 'day' ? ['today', 'yday'] : ['today', 'all', 'yday']); // そのゲームが持つ表だけを読む（1回に使える表の読み書きは50まで）
 const NAME_A = 40, NAME_B = 40;        // 名前の言葉の数（nk-rank.js の言葉の数と同じにする）
 const KEEP = 300, SHOW = 100;          // 表に持つ数・公開する数
 const MAX_BODY = 4096;
@@ -50,6 +55,20 @@ function decCuts(s, n) { // 切り方の文字（36進数を . と _ でつな�
   const c = s.split('_').map((p) => p.split('.').map((v) => parseInt(v, 36) / 1e4));
   if (c.length > n || c.some((p) => p.length !== 4 || p.some((v) => !Number.isFinite(v) || Math.abs(v) > 20))) return null;
   return c;
+}
+
+function okMoves(s, v, m) { // 打った列（[前の一打からの刻み.横.縦] を _ でつないだ36進数）の形と、打数・時間のつじつま。本当に落ちるかは自動処理が再生して確かめる
+  if (typeof s !== 'string' || s.length > 1600) return false;
+  const a = s.split('_'), hits = Math.floor(v / 100000), cs = v % 100000; let sum = 0;
+  if (a.length !== hits || hits > m.max) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (!/^[0-9a-z]{1,5}\.-?[0-9a-z]{1,3}\.-?[0-9a-z]{1,3}$/.test(a[i])) return false;
+    const [w, x, y] = a[i].split('.').map((n) => parseInt(n, 36));
+    if ((i ? w < m.gap : w !== 0) || Math.abs(x) > 2200 || Math.abs(y) > 2200) return false;
+    sum += w;
+  }
+  const last = Math.round(sum * 100 / m.hz);
+  return cs === 99999 || (cs >= last - 1 && cs <= last + 300); // 最後の一打から3秒以内に落ちる
 }
 
 // ===== [SEC:BOARD] =====  1ゲーム3行（today・yday・all）。1行にランキング全体を JSON で持つ
@@ -129,9 +148,10 @@ async function submit(req, env, now) {
   const v = b.v, n = b.n;
   if (!Number.isInteger(v) || v < g.min || v > g.max) return json({ ok: false, why: 'value' }, 400);
   if (g.cuts && !decCuts(b.c, g.cuts)) return json({ ok: false, why: 'value' }, 400);
+  if (g.moves && !okMoves(b.c, v, g.moves)) return json({ ok: false, why: 'value' }, 400);
   if (!Array.isArray(n) || n.length !== 2 || !Number.isInteger(n[0]) || !Number.isInteger(n[1]) || n[0] < 0 || n[0] >= NAME_A || n[1] < 0 || n[1] >= NAME_B) return json({ ok: false, why: 'name' }, 400);
   // 線と保存（版番号がずれたら読み直してやり直す）
-  const e = { v, n, d: b.d, c: g.cuts ? b.c : undefined, t: now, k: g.replay ? 0 : 1 }, none = { list: [], mine: null };
+  const e = { v, n, d: b.d, c: g.cuts || g.moves ? b.c : undefined, t: now, k: g.replay ? 0 : 1 }, none = { list: [], mine: null };
   if (g.boards === 'all') { // 歴代だけのゲーム
     for (let i = 0; i < 10; i++) {
       if (i) await nap(i);
@@ -166,7 +186,7 @@ async function exportAll(env, now) {
   const games = {};
   for (const id of Object.keys(GAMES)) {
     const g = GAMES[id], dayOnly = g.boards === 'day', allOnly = g.boards === 'all';
-    const today = await rollover(env, id, now), yday = await readBoard(env, id, 'yday'), all = dayOnly ? { list: [] } : await readBoard(env, id, 'all');
+    const today = await rollover(env, id, now), yday = allOnly ? { day: 0, list: [] } : await readBoard(env, id, 'yday'), all = dayOnly ? { list: [] } : await readBoard(env, id, 'all');
     // 確かめ前の記録。day は、その記録のお題の日（毎日お題が変わるゲームだけ。昨日の1位を正しく決めるため、昨日の分も確かめる）
     const pend = [...today.list.map((e) => [e, dayOnly ? today.day : 0]), ...all.list.map((e) => [e, 0]), ...(dayOnly ? yday.list.map((e) => [e, yday.day]) : [])].filter(([e]) => e.k !== 1).map(([e, day]) => ({ d: e.d, t: e.t, v: e.v, c: e.c, ...(day ? { day } : {}) }));
     const uniq = []; const seen = new Set(); for (const e of pend) { const k = e.d + ':' + e.t; if (!seen.has(k)) { seen.add(k); uniq.push(e); } }
@@ -180,12 +200,12 @@ async function verify(req, env, now) {
   const by = {}; for (const r of (b.results || [])) { if (GAMES[r.g]) (by[r.g] = by[r.g] || []).push(r); }
   let changed = false;
   for (const id of Object.keys(by)) {
-    for (const kind of ['today', 'all', 'yday']) {
+    for (const kind of KINDS(GAMES[id])) {
       for (let i = 0; i < 5; i++) {
         const bd = await readBoard(env, id, kind); if (!bd.exists) break; let ch = false;
         for (const r of by[id]) {
           const j = bd.list.findIndex((e) => e.d === r.d && e.t === r.t); if (j < 0) continue;
-          if (r.ok && r.v === bd.list[j].v) { if (bd.list[j].k !== 1) { bd.list[j].k = 1; ch = true; } }
+          if (r.ok && r.v === bd.list[j].v) { if (bd.list[j].k !== 1) { bd.list[j].k = 1; if (GAMES[id].moves) delete bd.list[j].c; ch = true; } }
           else { bd.list.splice(j, 1); ch = true; } // 再生した結果と合わない記録は消す
         }
         if (!ch) break; if (await writeBoard(env, id, kind, bd)) { changed = true; break; }

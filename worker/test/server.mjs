@@ -11,6 +11,8 @@ http.createServer(async (q, s) => {
   const u = new URL(q.url, 'http://x');
   if (u.pathname.startsWith('/api/rank/')) { const body = ['POST'].includes(q.method) ? await new Promise((r) => { let b = ''; q.on('data', (c) => (b += c)); q.on('end', () => r(b)); }) : undefined; const r = await W.fetch(new Request('https://nkworks-games.com' + q.url, { method: q.method, headers: q.headers, body }), env); s.writeHead(r.status, { 'content-type': r.headers.get('content-type') || 'text/plain' }); s.end(await r.text()); return; }
   if (u.pathname === '/kono-kori/') { s.writeHead(200, { 'content-type': 'text/html' }); s.end(fs.readFileSync(GAME)); return; }
+  if (u.pathname === '/sara-hajiki/') { s.writeHead(200, { 'content-type': 'text/html' }); s.end(fs.readFileSync(process.env.SARA_HTML)); return; }
+  if (u.pathname === '/assets/nk-rank.js') { s.writeHead(200, { 'content-type': 'text/javascript' }); s.end(fs.readFileSync(new URL('../../client/nk-rank.js', import.meta.url))); return; }
   if (u.pathname.startsWith('/rank/')) { const f = SITE_DIR + '/' + u.pathname.slice(6); if (fs.existsSync(f)) { s.writeHead(200, { 'content-type': 'application/json' }); s.end(fs.readFileSync(f)); return; } }
   s.writeHead(404); s.end('nf');
 }).listen(Number(process.env.PORT || 8787), () => console.log('ready'));
