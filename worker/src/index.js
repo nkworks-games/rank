@@ -13,10 +13,10 @@ const GAMES = {
   'kono-kori': { order: 'high', min: 0, max: 10000, cuts: 3, timeCheck: null, firstLine: 8000, replay: true, boards: 'all' },     // 定番の氷（歴代だけ）
   'kono-kori-day': { order: 'high', min: 0, max: 10000, cuts: 3, timeCheck: null, firstLine: 7000, replay: true, boards: 'day' }, // 今日の氷（毎日0時に形が変わる）
 };
-// 皿はじき（難易度ごとに1つ・歴代だけ）。v は 打数×100000＋1/100秒（1104822＝11打 48.22秒）。小さいほど上。
-// moves：打った時刻と場所の列（max＝打数の上限、gap＝打つ間のいちばん短い刻み、hz＝1秒の刻み）。始まりの線は、段位「一人前」（目標＋5打）まで
+// 皿はじき（-3＝ふつう、-4＝チャレンジ・歴代だけ）。v は 打数×100000＋1/100秒（1104822＝11打 48.22秒）。小さいほど上。
+// moves：打った時刻と場所の列（max＝打数の上限、gap＝打つ間のいちばん短い刻み、hz＝1秒の刻み）。始まりの線は、目標の打数まで
 const SARA = (hits) => ({ order: 'low', min: 500000, max: 6099999, moves: { max: 60, gap: 10, hz: 240 }, timeCheck: null, firstLine: hits * 100000 + 99999, replay: true, boards: 'all' });
-[19, 20, 22, 25].forEach((hits, i) => { GAMES['sara-hajiki-' + (i + 1)] = SARA(hits); });
+GAMES['sara-hajiki-3'] = SARA(48); GAMES['sara-hajiki-4'] = SARA(60);
 const KINDS = (g) => (g.boards === 'all' ? ['all'] : g.boards === 'day' ? ['today', 'yday'] : ['today', 'all', 'yday']); // そのゲームが持つ表だけを読む（1回に使える表の読み書きは50まで）
 const NAME_A = 40, NAME_B = 40;        // 名前の言葉の数（nk-rank.js の言葉の数と同じにする）
 const KEEP = 300, SHOW = 100;          // 表に持つ数・公開する数
