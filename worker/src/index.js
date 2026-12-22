@@ -8,8 +8,10 @@
 
 // ===== [SEC:GAMES] =====  ゲームごとの決まり（足す時はここに1つ足す）
 // order: 'high'＝大きいほど上 / 'low'＝小さいほど上。v は整数（kono-kori は ％×100、例 9716＝97.16％）
+// boards: 書かない＝今日と歴代の両方 / 'all'＝歴代だけ / 'day'＝今日だけ（毎日お題が変わるゲーム。送る時に day（例 20261222）が要る。昨日の1位の切り方も書き出す）
 const GAMES = {
-  'kono-kori': { order: 'high', min: 0, max: 10000, cuts: 3, timeCheck: null, firstLine: 8000, replay: true },
+  'kono-kori': { order: 'high', min: 0, max: 10000, cuts: 3, timeCheck: null, firstLine: 8000, replay: true, boards: 'all' },     // 定番の氷（歴代だけ）
+  'kono-kori-day': { order: 'high', min: 0, max: 10000, cuts: 3, timeCheck: null, firstLine: 8000, replay: true, boards: 'day' }, // 今日の氷（毎日0時に形が変わる）
 };
 const NAME_A = 40, NAME_B = 40;        // 名前の言葉の数（nk-rank.js の言葉の数と同じにする）
 const KEEP = 300, SHOW = 100;          // 表に持つ数・公開する数
@@ -70,6 +72,7 @@ async function markDirty(env) { await setMeta(env, 'dirty', '1'); await env.DB.p
 
 async function rollover(env, game, now) { // 日本時間の0時で、今日→昨日へ
   const today = dayOf(now);
+  if (GAMES[game].boards === 'all') return { day: today, list: [], ver: 0, exists: false }; // 歴代だけのゲームには、今日の表がない
   for (let i = 0; i < 4; i++) {
     const t = await readBoard(env, game, 'today');
     if (t.exists && t.day === today) return t;
@@ -79,6 +82,8 @@ async function rollover(env, game, now) { // 日本時間の0時で、今日→�
   }
   return readBoard(env, game, 'today');
 }
+// 歴代だけのゲームの線：確かめ済みが100件以上 → 100位 / ない時 → 仮の線
+function lineAll(g, all) { const ok = all.list.filter((e) => e.k === 1).sort(better(g)); return ok.length >= SHOW ? { v: ok[SHOW - 1].v, strict: true } : { v: g.firstLine, strict: false }; }
 // 送っていい線：今日の確かめ済みが100件以上 → 今日の100位 / ない時 → 昨日の300番目（足りなければいちばん下）/ 昨日もない → 仮の線 / 正午をすぎても100件ない → 線なし
 function lineOf(g, today, yday, now) {
   const ok = today.list.filter((e) => e.k === 1).sort(better(g));
@@ -112,6 +117,7 @@ async function submit(req, env, now) {
   const raw = await req.text(); if (raw.length > MAX_BODY) return json({ ok: false, why: 'size' }, 413);
   let b; try { b = JSON.parse(raw); } catch { return json({ ok: false, why: 'shape' }, 400); }
   const g = GAMES[b && b.g]; if (!g) return json({ ok: false, why: 'game' }, 400);
+  if (g.boards === 'day' && b.day !== dayOf(now)) return json({ ok: false, why: 'day', day: dayOf(now) }, 400); // 0時をまたいだ記録・前の日のお題の記録はのせない
   if (typeof b.d !== 'string' || !/^[a-z0-9]{16,32}$/.test(b.d)) return json({ ok: false, why: 'shape' }, 400);
   if (await env.DB.prepare('SELECT 1 FROM bans WHERE d = ?').bind(b.d).first()) return json({ ok: false, why: 'ban' }, 403);
   // 開始券（Turnstile）：1回きり・5分で切れる。取った時刻も返る
@@ -124,18 +130,32 @@ async function submit(req, env, now) {
   if (g.cuts && !decCuts(b.c, g.cuts)) return json({ ok: false, why: 'value' }, 400);
   if (!Array.isArray(n) || n.length !== 2 || !Number.isInteger(n[0]) || !Number.isInteger(n[1]) || n[0] < 0 || n[0] >= NAME_A || n[1] < 0 || n[1] >= NAME_B) return json({ ok: false, why: 'name' }, 400);
   // 線と保存（版番号がずれたら読み直してやり直す）
+  const e = { v, n, d: b.d, c: g.cuts ? b.c : undefined, t: now, k: g.replay ? 0 : 1 }, none = { list: [], mine: null };
+  if (g.boards === 'all') { // 歴代だけのゲーム
+    for (let i = 0; i < 10; i++) {
+      if (i) await nap(i);
+      const all = await readBoard(env, b.g, 'all'), line = lineAll(g, all); all.day = 0;
+      if (!passLine(g, v, line)) return json({ ok: false, why: 'line', line: line.v });
+      const put = putEntry(g, all, { ...e }); if (put && !(await writeBoard(env, b.g, 'all', all))) continue;
+      if (put) await markDirty(env);
+      return json({ ok: true, saved: put, day: dayOf(now), today: none, all: await publicView(g, all.list, b.d), line: lineAll(g, all).v });
+    }
+    return json({ ok: false, why: 'busy' }, 503);
+  }
   for (let i = 0; i < 10; i++) {
     if (i) await nap(i);
     const today = await rollover(env, b.g, now), yday = await readBoard(env, b.g, 'yday'), line = lineOf(g, today, yday, now);
     if (!passLine(g, v, line)) return json({ ok: false, why: 'line', line: line.v });
-    const e = { v, n, d: b.d, c: g.cuts ? b.c : undefined, t: now, k: g.replay ? 0 : 1 };
-    const put = putEntry(g, today, e);
+    const put = putEntry(g, today, { ...e });
     if (put && !(await writeBoard(env, b.g, 'today', today))) continue;
-    const all = await readBoard(env, b.g, 'all'); all.day = 0;
-    for (let j = 0; j < 10 && putEntry(g, all, { ...e }); j++) { if (await writeBoard(env, b.g, 'all', all)) break; await nap(j); Object.assign(all, await readBoard(env, b.g, 'all')); }
+    let allView = none;
+    if (g.boards !== 'day') {
+      const all = await readBoard(env, b.g, 'all'); all.day = 0;
+      for (let j = 0; j < 10 && putEntry(g, all, { ...e }); j++) { if (await writeBoard(env, b.g, 'all', all)) break; await nap(j); Object.assign(all, await readBoard(env, b.g, 'all')); }
+      allView = await publicView(g, (await readBoard(env, b.g, 'all')).list, b.d);
+    }
     if (put) await markDirty(env);
-    const allNow = await readBoard(env, b.g, 'all');
-    return json({ ok: true, saved: put, day: today.day, today: await publicView(g, today.list, b.d), all: await publicView(g, allNow.list, b.d), line: lineOf(g, today, yday, now).v });
+    return json({ ok: true, saved: put, day: today.day, today: await publicView(g, today.list, b.d), all: allView, line: lineOf(g, today, yday, now).v });
   }
   return json({ ok: false, why: 'busy' }, 503);
 }
@@ -144,10 +164,13 @@ async function submit(req, env, now) {
 async function exportAll(env, now) {
   const games = {};
   for (const id of Object.keys(GAMES)) {
-    const g = GAMES[id], today = await rollover(env, id, now), yday = await readBoard(env, id, 'yday'), all = await readBoard(env, id, 'all');
-    const pend = [...today.list, ...all.list].filter((e) => e.k !== 1).map((e) => ({ d: e.d, t: e.t, v: e.v, c: e.c }));
+    const g = GAMES[id], dayOnly = g.boards === 'day', allOnly = g.boards === 'all';
+    const today = await rollover(env, id, now), yday = await readBoard(env, id, 'yday'), all = dayOnly ? { list: [] } : await readBoard(env, id, 'all');
+    // 確かめ前の記録。day は、その記録のお題の日（毎日お題が変わるゲームだけ。昨日の1位を正しく決めるため、昨日の分も確かめる）
+    const pend = [...today.list.map((e) => [e, dayOnly ? today.day : 0]), ...all.list.map((e) => [e, 0]), ...(dayOnly ? yday.list.map((e) => [e, yday.day]) : [])].filter(([e]) => e.k !== 1).map(([e, day]) => ({ d: e.d, t: e.t, v: e.v, c: e.c, ...(day ? { day } : {}) }));
     const uniq = []; const seen = new Set(); for (const e of pend) { const k = e.d + ':' + e.t; if (!seen.has(k)) { seen.add(k); uniq.push(e); } }
-    games[id] = { day: today.day, line: lineOf(g, today, yday, now).v, today: (await publicView(g, today.list)).list, all: (await publicView(g, all.list)).list, pending: uniq };
+    games[id] = { day: today.day, line: (allOnly ? lineAll(g, all) : lineOf(g, today, yday, now)).v, today: (await publicView(g, today.list)).list, all: (await publicView(g, all.list)).list, pending: uniq };
+    if (dayOnly) { const y1 = yday.list.filter((e) => e.k === 1).sort(better(g))[0]; games[id].yday = y1 ? { day: yday.day, v: y1.v, n: y1.n, c: y1.c } : null; } // 昨日の1位（答え合わせ用に、切り方もつける）
   }
   return { now, rev: Number(await getMeta(env, 'rev', '0')), games };
 }

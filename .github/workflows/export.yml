@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 8
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy2.outputs.page_url || steps.deploy3.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -34,6 +34,19 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: site
+      # 置いた直後は、GitHub の側でまだファイルが見つからず失敗することがある（約40回に1回）。少し待って、2回までやり直す
       - if: steps.ex.outputs.skip != 'true'
         id: deploy
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - if: steps.deploy.outcome == 'failure'
+        run: sleep 8
+      - if: steps.deploy.outcome == 'failure'
+        id: deploy2
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - if: steps.deploy2.outcome == 'failure'
+        run: sleep 25
+      - if: steps.deploy2.outcome == 'failure'   # 3回目もだめなら、本当の故障としてメールで知らせる
+        id: deploy3
         uses: actions/deploy-pages@v4

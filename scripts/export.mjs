@@ -13,13 +13,13 @@ for (const [g, d] of Object.entries(data.games)) {
   if (!d.pending.length) continue;
   let replay = null;
   try { replay = await (await import(`../games/${g}.mjs`)).makeReplay(SITE); } catch (e) { console.log(`再生の準備ができない（${g}）：${e.message}。確かめ前のまま残す`); continue; }
-  for (const e of d.pending) { const v = replay(e.c); results.push({ g, d: e.d, t: e.t, ok: v !== null && v === e.v, v }); if (v !== e.v) console.log(`合わない記録を消す（${g}）：送られた ${e.v} / 再生 ${v}`); }
+  for (const e of d.pending) { const v = replay(e.c, e.day || 0); results.push({ g, d: e.d, t: e.t, ok: v !== null && v === e.v, v }); if (v !== e.v) console.log(`合わない記録を消す（${g}）：送られた ${e.v} / 再生 ${v}`); }
 }
 if (results.length) data = await api('verify', { results });
 let pub = null; try { pub = await fetch(SITE + '/rank/index.json?m=' + Date.now()).then((r) => (r.ok ? r.json() : null)); } catch { pub = null; } // いま公開中の物（書き出す前に読む）
 fs.mkdirSync(OUT, { recursive: true });
 const updated = Date.now();
-for (const [g, d] of Object.entries(data.games)) fs.writeFileSync(`${OUT}/${g}.json`, JSON.stringify({ g, day: d.day, line: d.line, today: d.today, all: d.all, updated, rev: data.rev }));
+for (const [g, d] of Object.entries(data.games)) fs.writeFileSync(`${OUT}/${g}.json`, JSON.stringify({ g, day: d.day, line: d.line, today: d.today, all: d.all, ...(d.yday ? { yday: d.yday } : {}), updated, rev: data.rev }));
 fs.writeFileSync(`${OUT}/index.json`, JSON.stringify({ rev: data.rev, updated, games: Object.keys(data.games) }));
 const force = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch';
 out('skip', !force && pub && pub.rev === data.rev ? 'true' : 'false');

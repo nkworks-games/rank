@@ -6,3 +6,7 @@ N.K. Works のゲームのランキングのファイル置き場（https://nkwo
 ## ほかのフォルダ
 - `worker/` … 受付係（Cloudflare Workers の nkw-rank）の元のコード・表の形・手元の試験。本番の合言葉（TURNSTILE_SECRET・GH_TOKEN）は Cloudflare の設定にだけ入っていて、ここには書かない
 - `client/nk-rank.js` … ゲームから読む共通のランキング部品（サイトの /assets/nk-rank.js と同じ物）
+
+## 「この氷、どこで切る？」の2つの表
+- `kono-kori` … 定番の氷。歴代だけ（`boards: 'all'`）
+- `kono-kori-day` … 今日の氷。今日だけ（`boards: 'day'`）。毎日0時にゼロから始まる。送る時は `day`（例 20261222）が要り、日付がちがう記録は断る。書き出しには、昨日の1位の切り方（`yday`）もつく
