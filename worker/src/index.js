@@ -11,7 +11,7 @@
 // boards: 書かない＝今日と歴代の両方 / 'all'＝歴代だけ / 'day'＝今日だけ（毎日お題が変わるゲーム。送る時に day（例 20261222）が要る。昨日の1位の切り方も書き出す）
 const GAMES = {
   'kono-kori': { order: 'high', min: 0, max: 10000, cuts: 3, timeCheck: null, firstLine: 8000, replay: true, boards: 'all' },     // 定番の氷（歴代だけ）
-  'kono-kori-day': { order: 'high', min: 0, max: 10000, cuts: 3, timeCheck: null, firstLine: 8000, replay: true, boards: 'day' }, // 今日の氷（毎日0時に形が変わる）
+  'kono-kori-day': { order: 'high', min: 0, max: 10000, cuts: 3, timeCheck: null, firstLine: 7000, replay: true, boards: 'day' }, // 今日の氷（毎日0時に形が変わる）
 };
 const NAME_A = 40, NAME_B = 40;        // 名前の言葉の数（nk-rank.js の言葉の数と同じにする）
 const KEEP = 300, SHOW = 100;          // 表に持つ数・公開する数
@@ -45,10 +45,10 @@ async function githubJob(req, env, now) {
     return await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64u(parts[2]), new TextEncoder().encode(parts[0] + '.' + parts[1]));
   } catch { return false; }
 }
-function decCuts(s, n) { // 切り方の文字（36進数を . と _ でつないだ物）を数に戻す。形がちがえば null
+function decCuts(s, n) { // 切り方の文字（36進数を . と _ でつないだ物）を数に戻す。形がちがえば null（n 回より少なく終わることもある）
   if (typeof s !== 'string' || s.length > 400 || !/^[0-9a-z.\-_]+$/.test(s)) return null;
   const c = s.split('_').map((p) => p.split('.').map((v) => parseInt(v, 36) / 1e4));
-  if (c.length !== n || c.some((p) => p.length !== 4 || p.some((v) => !Number.isFinite(v) || Math.abs(v) > 20))) return null;
+  if (c.length > n || c.some((p) => p.length !== 4 || p.some((v) => !Number.isFinite(v) || Math.abs(v) > 20))) return null;
   return c;
 }
 
@@ -89,6 +89,7 @@ function lineOf(g, today, yday, now) {
   const ok = today.list.filter((e) => e.k === 1).sort(better(g));
   if (ok.length >= SHOW) return { v: ok[SHOW - 1].v, strict: true };
   if (hourOf(now) >= 12) return { v: g.order === 'low' ? g.max : g.min, strict: false };
+  if (g.boards === 'day') return { v: g.firstLine, strict: false }; // お題が変わるので、昨日の点はくらべられない。毎日の始まりは仮の線から
   if (yday && yday.list.length) { const y = yday.list.slice().sort(better(g)); return { v: y[Math.min(KEEP, y.length) - 1].v, strict: false }; }
   return { v: g.firstLine, strict: false };
 }

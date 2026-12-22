@@ -37,7 +37,7 @@ ok('ありえない記録（100％こえ）は断る', (await sub(1, 10001)).why
 ok('切り方の形がちがうと断る', (await sub(1, 9000, { c: 'zz_zz' })).why === 'value');
 ok('名前の番号が範囲外だと断る', (await sub(1, 9000, { n: [40, 0] })).why === 'name');
 // 線（始めた日は仮の線 80.00％）
-ok('仮の線より下は送れない', (await sub(2, 7999)).why === 'line');
+ok('仮の線より下は送れない', (await sub(2, 6999)).why === 'line');
 const r1 = await sub(1, 9500);
 ok('線をこえた記録はのる（本人には確かめ前でも見える）', r1.ok && r1.saved && r1.today.mine && r1.today.mine.r === 1, r1.today.mine);
 ok('ほかの人の公開には、確かめ前の記録は出ない', (await exp()).games[DG].today.length === 0);
@@ -76,8 +76,8 @@ ok('書き出しは合言葉なしでは見られない', (await W.fetch(req('/a
 clock = Date.UTC(2026, 11, 22, 15, 1, 0); // 日本時間 12/23 0:01
 await cron(); e = await exp(); let G = e.games[DG];
 ok('0時で今日が空になる', G.today.length === 0 && G.day === 20261223, G.day);
-ok('今日が空の朝は、昨日の300番目（足りなければいちばん下）が線', G.line === 8100, G.line);
-ok('線より下は送れない（朝）', (await sub(600, 8000)).why === 'line');
+ok('お題が変わった朝は、仮の線（70％）から', G.line === 7000, G.line);
+ok('線より下は送れない（朝）', (await sub(600, 6999)).why === 'line');
 clock = Date.UTC(2026, 11, 23, 3, 0, 0); // 日本時間 12/23 12:00
 e = await exp(); ok('正午で100件ないなら線なし', e.games[DG].line === 0, e.games[DG].line);
 ok('正午すぎは低い記録でものる', (await sub(601, 3000)).saved === true);
@@ -105,5 +105,7 @@ e = await ver([{ g: 'kono-kori', d: dev(1), t: e.games['kono-kori'].pending[0].t
 await Promise.all(Array.from({ length: 12 }, (_, k) => std(800 + k, 8100 + k))); for (let i = 0; i < 95; i++) await std(900 + i, 8200 + i);
 e = await exp(); e = await ver(e.games['kono-kori'].pending.map((x) => ({ g: 'kono-kori', d: x.d, t: x.t, ok: true, v: x.v })));
 ok('定番：100件をこえたら100位が線', e.games['kono-kori'].all.length === 100 && e.games['kono-kori'].line === e.games['kono-kori'].all[99].v, e.games['kono-kori'].line);
+clock += 864e5; await cron(); ok('2回で終わった切り方ものせられる・4回はだめ', (await sub(950, 7600, { c: cutB.split('_').slice(0, 2).join('_') })).saved === true && (await sub(951, 7600, { c: cutB + '_' + cutB.split('_')[0] })).why === 'value');
+ok('線を断る時に、線の数字を返す（スマホが覚える）', (await sub(952, 6500)).line === 7000);
 console.log(ng ? `\n${ng} 件 NG` : '\n全部OK');
 process.exit(ng ? 1 : 0);

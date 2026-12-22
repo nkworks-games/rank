@@ -16,7 +16,8 @@ export async function makeReplay(site, days = false) {
     if (days ? !day : day) return null;
     if (setIce && !setIce(day)) return null; // その日の氷の形にする（0＝定番）
     const c = String(code).split('_').map((p) => p.split('.').map((v) => parseInt(v, 36) / 1e4));
-    if (c.length !== CONFIG.CUTS || c.some((p) => p.length !== 4 || p.some((v) => !Number.isFinite(v)))) return null;
+    if (c.length < 1 || c.length > CONFIG.CUTS || // もう切れる氷がなくなって、2回で終わることもある
+       c.some((p) => p.length !== 4 || p.some((v) => !Number.isFinite(v)))) return null;
     const S = new IceSim(CONFIG, planck);
     for (const x of c) { if (!S.cut(...x)) return null; let n = 0; while (S.moving && n++ < 40000) S.step(CONFIG.FIXED); S.events.length = 0; }
     return Math.round(S.fill() * 10000);
