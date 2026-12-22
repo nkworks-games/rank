@@ -125,14 +125,15 @@ e = await exp(); const sp = e.games[SG].pending; ok('皿：確かめ前は公開
 e = await ver(sp.map((x) => ({ g: SG, d: x.d, t: x.t, ok: x.d !== dev(4), v: x.v })));
 ok('皿：再生で合わない1位は消え、残りが順番どおり出る（自己ベストだけ残る）', e.games[SG].all.length === 3 && e.games[SG].all[0].v === sv(12, 40) && e.games[SG].all[1].v === sv(12, 50) && e.games[SG].pending.length === 0, e.games[SG].all.map((x) => x.v));
 ok('皿：確かめた後は、打った列を表から消す（表を太らせない）', !JSON.stringify((await adm({ op: 'list', g: SG })).all).includes('"c"'));
-ok('皿：ふつうとチャレンジは別の表で、それだけがある', e.games['sara-hajiki-4'].all.length === 0 && e.games['sara-hajiki-4'].line === 6099999 && Object.keys(e.games).filter((k) => k.startsWith('sara')).join() === 'sara-hajiki-3,sara-hajiki-4');
+ok('皿：ふつう・チャレンジ・ULTRA は別の表で、それだけがある', e.games['sara-hajiki-4'].all.length === 0 && e.games['sara-hajiki-4'].line === 6099999 && e.games['sara-hajiki-5'].line === 10099999 && Object.keys(e.games).filter((k) => k.startsWith('sara')).join() === 'sara-hajiki-3,sara-hajiki-4,sara-hajiki-5');
+{ const u = await send({ g: 'sara-hajiki-5', v: sv(100, 60), c: mv(100, 60), n: [1, 2], d: dev(4100), t: tok() }), v = await send({ g: 'sara-hajiki-4', v: sv(100, 60), c: mv(100, 60), n: [1, 2], d: dev(4101), t: tok() }); ok('皿：ULTRA だけ、100打までの記録を受けつける', u.saved === true && !v.saved, [u, v]); }
 for (let i = 0; i < 110; i++) await sara(2000 + i, 14, 40 + i);
 e = await exp(); e = await ver(e.games[SG].pending.map((x) => ({ g: SG, d: x.d, t: x.t, ok: true, v: x.v }))); const sl = e.games[SG].line, lastW = 40 + 97; // 上に12打の2人がいるので、14打の98人目が100位
 ok('皿：100件をこえたら100位が線。同じ記録は送れず、少しでも上ならのる', sl === sv(14, lastW) && (await sara(2500, 14, lastW)).why === 'line' && (await sara(2501, 14, lastW - 1)).saved === true, sl);
 { let q = 0; const p0 = env.DB.prepare; env.DB.prepare = (sql) => { q++; return p0(sql); };
-  for (const k of [3, 4]) await send({ g: 'sara-hajiki-' + k, v: sv(12, 33), c: mv(12, 33), n: [1, 2], d: dev(3000 + k), t: tok() });
+  for (const k of [3, 4, 5]) await send({ g: 'sara-hajiki-' + k, v: sv(12, 33), c: mv(12, 33), n: [1, 2], d: dev(3000 + k), t: tok() });
   await sub(960, 9900); await std(960, 9990); e = await exp(); const busy = Object.entries(e.games).filter(([, x]) => x.pending.length).length;
   const res = Object.entries(e.games).flatMap(([g, x]) => x.pending.map((y) => ({ g, d: y.d, t: y.t, ok: true, v: y.v }))); q = 0; await ver(res);
-  ok('4つの表ぜんぶに確かめ待ちがあっても、表の読み書きは1回50まで', busy === 4 && q <= 40, [busy, q]); env.DB.prepare = p0; }
+  ok('5つの表ぜんぶに確かめ待ちがあっても、表の読み書きは1回50まで', busy === 5 && q <= 40, [busy, q]); env.DB.prepare = p0; }
 console.log(ng ? `\n${ng} 件 NG` : '\n全部OK');
 process.exit(ng ? 1 : 0);
