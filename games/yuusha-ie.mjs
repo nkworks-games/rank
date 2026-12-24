@@ -5,7 +5,7 @@ export async function makeReplay(site, file) {
   const html = file || await fetch(site + '/yuusha-ie/?r=' + Date.now(), { headers: { 'cache-control': 'no-cache' } }).then((r) => { if (!r.ok) throw new Error('page ' + r.status); return r.text(); });
   const a = html.indexOf('<script type="module"'), i = html.indexOf('>', a) + 1, j = html.indexOf('</script>', i); if (a < 0 || j < 0) throw new Error('script');
   const X = headless(html.slice(i, j)), replay = (c, day, e) => { try { return X.replayRun(c, e.s); } catch { return null; } };
-  replay.mark = () => X.RUN.mark; replay.rule = () => JSON.stringify([{ ...X.CONFIG, VOL: 0, RANK: 0 }, X.SCRIPT]); return replay; // mark＝直前の1回が終わった時の細かい場所、rule＝遊びの数字と台本（どちらも check-yuusha.mjs が使う）
+  replay.mark = () => X.RUN.mark; replay.rule = () => JSON.stringify([Object.entries(X.CONFIG).filter(([k]) => !['VOL', 'RANK', 'HOME_URL', 'SHARE_URL', 'PORTAL', 'LANGS', 'FALLBACK_LANG'].includes(k)), X.SCRIPT]); return replay; // mark＝直前の1回が終わった時の細かい場所、rule＝遊びの数字と台本（どちらも check-yuusha.mjs が使う）
 }
 
 function headless(code) {
