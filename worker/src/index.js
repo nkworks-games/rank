@@ -17,10 +17,16 @@ const GAMES = {
 // moves：打った時刻と場所の列（max＝打数の上限、gap＝打つ間のいちばん短い刻み、hz＝1秒の刻み）。始まりの線は、目標の打数まで
 const SARA = (hits, most = 60) => ({ order: 'low', min: 500000, max: most * 100000 + 99999, moves: { max: most, gap: 10, hz: 240 }, timeCheck: null, firstLine: hits * 100000 + 99999, replay: true, boards: 'all' });
 GAMES['sara-hajiki-3'] = SARA(48); GAMES['sara-hajiki-4'] = SARA(60); GAMES['sara-hajiki-5'] = SARA(100, 100);
+// 勇者が、家に入ってきました。（今日と歴代の両方）。v は、壺が割れた時＝1/100秒（7821＝78.21秒）、90秒逃げきった時＝100000＋残った壺の％×1000＋紙一重の回数（153019＝53％・19回）。大きいほど上。
+// play：指の動きを丸ごと受け取り、自動処理が同じ1回を遊び直して確かめる（hz＝1秒の刻み、sec＝逃げきる秒、max＝刻みの上限、late＝整理券が届くまでの刻みの上限）。
+//   攻撃の出方は整理券（人間確認の券）の番号で決まるので、楽な出方をえらんで送ることはできない。動きは5KBほどあるので、表とは別の replays に置き、確かめたら消す（body＝このゲームだけの送信の大きさ）
+GAMES['yuusha-ie'] = { order: 'high', min: 0, max: 200999, play: { hz: 120, sec: 90, max: 12600, late: 2400 }, timeCheck: null, firstLine: 3000, replay: true, body: 20000 };
 const KINDS = (g) => (g.boards === 'all' ? ['all'] : g.boards === 'day' ? ['today', 'yday'] : ['today', 'all', 'yday']); // そのゲームが持つ表だけを読む（1回に使える表の読み書きは50まで）
 const NAME_A = 40, NAME_B = 40;        // 名前の言葉の数（nk-rank.js の言葉の数と同じにする）
 const KEEP = 300, SHOW = 100;          // 表に持つ数・公開する数
-const MAX_BODY = 4096;
+const MAX_BODY = 4096;                 // 送信の大きさの上限（body を書いたゲームは、そのゲームだけ別）
+const MAX_ANY = 20000;                 // どのゲームでも、これより大きい送信は中身を見ずに断る
+const AT_ONCE = 24;                    // 1回の自動処理で確かめる、動きつきの記録の数（受付係の計算時間をこえないように）
 const SITE_HOST = 'nkworks-games.com';
 const TZ_MS = 9 * 3600 * 1000;         // 日本時間
 
@@ -71,6 +77,15 @@ function okMoves(s, v, m) { // 打った列（[前の一打からの刻み.横.�
   return cs === 99999 || (cs >= last - 1 && cs <= last + 300); // 最後の一打から3秒以内に落ちる
 }
 
+function okPlay(s, v, p) { // 動きの文字「決まりの版.刻みの数.番号の出方に変わった刻み.それまでの種.動きの数.動き」の形と、記録とのつじつま。合えば { n, r }
+  const m = typeof s === 'string' && s.length <= 17100 && /^[0-9a-z]{1,3}\.([0-9a-z]{1,4})\.([0-9a-z]{1,4})\.[0-9a-z]{1,7}\.[0-9a-z]{1,4}\.[A-Za-z0-9_-]*$/.exec(s); if (!m) return null;
+  const n = parseInt(m[1], 36), r = parseInt(m[2], 36), end = v >= 100000; if (!(n > 0 && n <= p.max && r <= p.late && r <= n)) return null;
+  if (end ? v < 101000 || v % 1000 > p.sec * 2.5 : v >= p.sec * 100) return null; // 壺0％で逃げきり・ありえない回数の紙一重・逃げきっていないのに90秒
+  const sec = end ? p.sec : v / 100, t = n / p.hz; return t >= sec - 0.02 && t <= sec + 15 ? { n, r } : null; // 刻みの数は、記録の秒数＋止まる演出の分だけ
+}
+const okPace = (el, q, p) => { const need = ((q.n - q.r) / p.hz) * 1000; return el >= need - 3000 && el <= need + (q.r ? 30000 : 65000); }; // 整理券をもらってから届くまでの時間が、遊んだ長さと合うか（早すぎる＝作り物、遅すぎる＝時間をのばして遊んだ）
+async function seedOf(t) { return new DataView(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('nkw-seed:' + t))).getUint32(0); } // 整理券の番号（nk-rank.js の ticket と同じ作り方）
+
 // ===== [SEC:BOARD] =====  1ゲーム3行（today・yday・all）。1行にランキング全体を JSON で持つ
 async function readBoard(env, game, kind) {
   const r = await env.DB.prepare('SELECT day, data, ver FROM boards WHERE game = ? AND kind = ?').bind(game, kind).first();
@@ -120,7 +135,7 @@ async function publicView(g, list, me) { // 公開する形：確かめ済みの
     if (e.k !== 1 && !own) continue;
     rank++;
     if (own) mine = { r: rank, v: e.v, k: e.k };
-    if (rank <= SHOW) out.push({ r: rank, v: e.v, n: e.n, h: await hashId(e.d), ...(own ? { me: 1 } : {}) });
+    if (rank <= SHOW) out.push({ r: rank, v: e.v, n: e.n, h: e.h || (await hashId(e.d)), ...(own ? { me: 1 } : {}) });
   }
   return { list: out, mine };
 }
@@ -134,9 +149,10 @@ function putEntry(g, b, e) { // 1端末1記録：同じ端末は自己ベスト�
 // ===== [SEC:SUBMIT] =====  確かめる順番：形 → ゲームID → 開始券 → 時間 → つじつま → 線 → 保存
 async function submit(req, env, now) {
   if (req.method !== 'POST' || req.headers.get('x-nk-rank') !== '1' || !(req.headers.get('content-type') || '').includes('application/json')) return json({ ok: false, why: 'shape' }, 400);
-  const raw = await req.text(); if (raw.length > MAX_BODY) return json({ ok: false, why: 'size' }, 413);
-  let b; try { b = JSON.parse(raw); } catch { return json({ ok: false, why: 'shape' }, 400); }
-  const g = GAMES[b && b.g]; if (!g) return json({ ok: false, why: 'game' }, 400);
+  const raw = await req.text(); if (raw.length > MAX_ANY) return json({ ok: false, why: 'size' }, 413);
+  let b; try { b = JSON.parse(raw); } catch { return json({ ok: false, why: raw.length > MAX_BODY ? 'size' : 'shape' }, raw.length > MAX_BODY ? 413 : 400); }
+  const g = GAMES[b && b.g]; if (raw.length > ((g && g.body) || MAX_BODY)) return json({ ok: false, why: 'size' }, 413);
+  if (!g) return json({ ok: false, why: 'game' }, 400);
   if (g.boards === 'day' && b.day !== dayOf(now)) return json({ ok: false, why: 'day', day: dayOf(now) }, 400); // 0時をまたいだ記録・前の日のお題の記録はのせない
   if (typeof b.d !== 'string' || !/^[a-z0-9]{16,32}$/.test(b.d)) return json({ ok: false, why: 'shape' }, 400);
   if (await env.DB.prepare('SELECT 1 FROM bans WHERE d = ?').bind(b.d).first()) return json({ ok: false, why: 'ban' }, 403);
@@ -149,9 +165,11 @@ async function submit(req, env, now) {
   if (!Number.isInteger(v) || v < g.min || v > g.max) return json({ ok: false, why: 'value' }, 400);
   if (g.cuts && !decCuts(b.c, g.cuts)) return json({ ok: false, why: 'value' }, 400);
   if (g.moves && !okMoves(b.c, v, g.moves)) return json({ ok: false, why: 'value' }, 400);
+  if (g.play) { const q = okPlay(b.c, v, g.play); if (!q) return json({ ok: false, why: 'value' }, 400); if (!okPace(now - Date.parse(tv.challenge_ts), q, g.play)) return json({ ok: false, why: 'time' }, 400); }
   if (!Array.isArray(n) || n.length !== 2 || !Number.isInteger(n[0]) || !Number.isInteger(n[1]) || n[0] < 0 || n[0] >= NAME_A || n[1] < 0 || n[1] >= NAME_B) return json({ ok: false, why: 'name' }, 400);
   // 線と保存（版番号がずれたら読み直してやり直す）
-  const e = { v, n, d: b.d, c: g.cuts || g.moves ? b.c : undefined, t: now, k: g.replay ? 0 : 1 }, none = { list: [], mine: null };
+  const e = { v, n, d: b.d, c: g.cuts || g.moves ? b.c : undefined, t: now, k: g.replay ? 0 : 1, h: await hashId(b.d) }, none = { list: [], mine: null };
+  let kept = !g.play; const keep = async () => { if (!kept) { await env.DB.prepare('INSERT OR REPLACE INTO replays (game, k, t, s, c) VALUES (?, ?, ?, ?, ?)').bind(b.g, b.d + ':' + now, now, await seedOf(b.t), b.c).run(); kept = true; } }; // 動きを先に置いてから、表にのせる
   if (g.boards === 'all') { // 歴代だけのゲーム
     for (let i = 0; i < 10; i++) {
       if (i) await nap(i);
@@ -167,7 +185,7 @@ async function submit(req, env, now) {
     if (i) await nap(i);
     const today = await rollover(env, b.g, now), yday = await readBoard(env, b.g, 'yday'), line = lineOf(g, today, yday, now);
     if (!passLine(g, v, line)) return json({ ok: false, why: 'line', line: line.v });
-    const put = putEntry(g, today, { ...e });
+    const put = putEntry(g, today, { ...e }); if (put) await keep();
     if (put && !(await writeBoard(env, b.g, 'today', today))) continue;
     let allView = none;
     if (g.boards !== 'day') {
@@ -182,7 +200,7 @@ async function submit(req, env, now) {
 }
 
 // ===== [SEC:EXPORT] =====  自動処理に渡す中身・再生した結果を受け取る
-async function exportAll(env, now) {
+async function exportAll(env, now, moves = true) { // moves＝確かめる動きもつけるか（結果を受け取った後の返事には、いらない）
   const games = {};
   for (const id of Object.keys(GAMES)) {
     const g = GAMES[id], dayOnly = g.boards === 'day', allOnly = g.boards === 'all';
@@ -190,6 +208,11 @@ async function exportAll(env, now) {
     // 確かめ前の記録。day は、その記録のお題の日（毎日お題が変わるゲームだけ。昨日の1位を正しく決めるため、昨日の分も確かめる）
     const pend = [...today.list.map((e) => [e, dayOnly ? today.day : 0]), ...all.list.map((e) => [e, 0]), ...(dayOnly ? yday.list.map((e) => [e, yday.day]) : [])].filter(([e]) => e.k !== 1).map(([e, day]) => ({ d: e.d, t: e.t, v: e.v, c: e.c, ...(day ? { day } : {}) }));
     const uniq = []; const seen = new Set(); for (const e of pend) { const k = e.d + ':' + e.t; if (!seen.has(k)) { seen.add(k); uniq.push(e); } }
+    if (g.play) { // 動きは、上の方から AT_ONCE 件だけ。置き場にない物は c が空＝確かめられないので、次で消える
+      const some = moves ? uniq.sort(better(g)).slice(0, AT_ONCE) : [], has = new Map(); uniq.length = 0;
+      if (some.length) for (const r of (await env.DB.prepare('SELECT k, s, c FROM replays WHERE game = ? AND k IN (SELECT value FROM json_each(?))').bind(id, JSON.stringify(some.map((e) => e.d + ':' + e.t))).all()).results) has.set(r.k, r);
+      for (const e of some) { const r = has.get(e.d + ':' + e.t); uniq.push({ d: e.d, t: e.t, v: e.v, s: r ? r.s : 0, c: r ? r.c : '' }); }
+    }
     games[id] = { day: today.day, line: (allOnly ? lineAll(g, all) : lineOf(g, today, yday, now)).v, today: (await publicView(g, today.list)).list, all: (await publicView(g, all.list)).list, pending: uniq };
     if (dayOnly) { const y1 = yday.list.filter((e) => e.k === 1).sort(better(g))[0]; games[id].yday = y1 ? { day: yday.day, v: y1.v, n: y1.n, c: y1.c } : null; } // 昨日の1位（答え合わせ用に、切り方もつける）
   }
@@ -200,6 +223,7 @@ async function verify(req, env, now) {
   const by = {}; for (const r of (b.results || [])) { if (GAMES[r.g]) (by[r.g] = by[r.g] || []).push(r); }
   let changed = false;
   for (const id of Object.keys(by)) {
+    let done = true;
     for (const kind of KINDS(GAMES[id])) {
       for (let i = 0; i < 5; i++) {
         const bd = await readBoard(env, id, kind); if (!bd.exists) break; let ch = false;
@@ -208,12 +232,14 @@ async function verify(req, env, now) {
           if (r.ok && r.v === bd.list[j].v) { if (bd.list[j].k !== 1) { bd.list[j].k = 1; if (GAMES[id].moves) delete bd.list[j].c; ch = true; } }
           else { bd.list.splice(j, 1); ch = true; } // 再生した結果と合わない記録は消す
         }
-        if (!ch) break; if (await writeBoard(env, id, kind, bd)) { changed = true; break; }
+        if (!ch) break; for (const e of bd.list.filter((x) => !x.h).slice(0, 60)) e.h = await hashId(e.d); // 前からある記録にも、公開用の番号を少しずつ書いておく
+        if (await writeBoard(env, id, kind, bd)) { changed = true; break; } if (i === 4) done = false;
       }
     }
+    if (GAMES[id].play && done) await env.DB.prepare('DELETE FROM replays WHERE game = ? AND (t < ? OR k IN (SELECT value FROM json_each(?)))').bind(id, now - 3 * 864e5, JSON.stringify(by[id].map((r) => r.d + ':' + r.t))).run(); // 確かめ終わった動きと、3日より前の残りを消す
   }
   if (changed) await markDirty(env);
-  return json(await exportAll(env, now));
+  return json(await exportAll(env, now, false));
 }
 
 // ===== [SEC:CRON] =====  1分ごと：日付の切りかえ、変わった時だけ GitHub の自動処理を1回呼ぶ

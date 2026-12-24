@@ -135,5 +135,34 @@ ok('皿：100件をこえたら100位が線。同じ記録は送れず、少し�
   await sub(960, 9900); await std(960, 9990); e = await exp(); const busy = Object.entries(e.games).filter(([, x]) => x.pending.length).length;
   const res = Object.entries(e.games).flatMap(([g, x]) => x.pending.map((y) => ({ g, d: y.d, t: y.t, ok: true, v: y.v }))); q = 0; await ver(res);
   ok('5つの表ぜんぶに確かめ待ちがあっても、表の読み書きは1回50まで', busy === 5 && q <= 40, [busy, q]); env.DB.prepare = p0; }
+// 勇者が、家に入ってきました。：今日と歴代の両方・動きつき・整理券の時間
+{ const YG = 'yuusha-ie', b36 = (x) => x.toString(36), code = (n, r = 0, body = 'A'.repeat(4800)) => `1.${b36(n)}.${b36(r)}.${b36(r ? 12345 : 0)}.${b36(2000)}.${body}`; clock += 864e5; clock = Math.floor(clock / 864e5) * 864e5 + 2 * 3600e3; await cron(); // 日本時間 11:00
+  const ticks = (v) => (v >= 100000 ? 10800 : Math.ceil(v * 1.2)) + 60, send2 = (i, v, x = {}) => { const { late = 0, n = ticks(v), r = 0, ...y } = x, t = tok(); tsAt[t] = clock - ((n - r) / 120 + 6 + late) * 1000; return send({ g: YG, v, c: code(n, r), n: [i % 40, (i * 7) % 40], d: dev(i), t, ...y }); };
+  const rows = () => db.prepare('SELECT * FROM replays').all(), seed = async (t) => new DataView(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('nkw-seed:' + t))).getUint32(0);
+  ok('勇者：始まりの線（30秒）より下は送れない', (await send2(1, 2999)).why === 'line' && rows().length === 0);
+  const a1 = await send2(1, 7821); ok('勇者：5KBの動きつきで受けつけ、今日と歴代の両方にのる', a1.saved && a1.today.mine.r === 1 && a1.all.mine.r === 1 && rows().length === 1, [a1.today.mine, a1.all.mine]);
+  const a2 = await send2(2, 101004), a3 = await send2(3, 153019), a4 = await send2(4, 153020); await send2(5, 8999); { const L = JSON.parse(db.prepare("SELECT data FROM boards WHERE game = 'yuusha-ie' AND kind = 'today'").get().data).map((e) => e.v); ok('勇者：逃げきった人が上。壺の％、紙一重の回数の順', a2.saved && a3.saved && a4.saved && L.join() === '153020,153019,101004,8999,7821', L); }
+  ok('勇者：早すぎる送信（作り物）は断る', (await send2(6, 7821, { late: -10 })).why === 'time');
+  ok('勇者：遊びながら整理券をもらった回も受けつける（その後の長さで見る）', (await send2(7, 7000, { r: 240 })).saved === true && (await send2(8, 7000, { r: 240, late: 40 })).why === 'time');
+  ok('勇者：時間をのばした回（2倍の遅さ）は断る', (await send2(6, 153000, { late: 90 })).why === 'time');
+  ok('勇者：刻みの数と記録が合わないと断る', (await send2(6, 7821, { n: 5000 })).why === 'value' && (await send2(6, 7821, { n: 12000 })).why === 'value');
+  ok('勇者：ありえない記録は断る（逃げきらずに95秒・壺0％で逃げきり・紙一重999回・101％）', (await Promise.all([9500, 100010, 153999, 201000].map((v) => send2(6, v, { n: 10860 })))).every((r) => r.why === 'value'));
+  ok('勇者：動きがない・形がちがう・番号の遅れすぎは断る', (await send2(6, 7821, { c: undefined })).why === 'value' && (await send2(6, 7821, { c: '1.<b>' })).why === 'value' && (await send2(6, 7821, { c: code(9500, 2401) })).why === 'value');
+  ok('勇者：20KBをこえる送信は断る。ほかのゲームは4KBのまま', (await send2(6, 7821, { c: code(9500, 0, 'A'.repeat(20000)) })).st === 413 && (await send({ g: 'kono-kori', v: 9000, c: 'z'.repeat(6000), n: [1, 2], d: dev(1), t: tok() })).st === 413);
+  const T9 = tok(); tsAt[T9] = clock - 90000; await send({ g: YG, v: 7900, c: code(9540), n: [1, 2], d: dev(9), t: T9 }); let x = await exp(); const P = x.games[YG].pending;
+  ok('勇者：確かめ前は公開に出ず、動きと整理券の番号つきで自動処理へ渡る', x.games[YG].today.length === 0 && P.length === 7 && P.every((e) => e.c.length > 4000) && P.find((e) => e.d === dev(9)).s === (await seed(T9)), P.length);
+  x = await ver(P.map((e) => ({ g: YG, d: e.d, t: e.t, ok: e.d !== dev(4), v: e.v })));
+  ok('勇者：合わない1位は両方の表から消え、残りが順番どおり出る。動きは消える', x.games[YG].today[0].v === 153019 && x.games[YG].all[0].v === 153019 && x.games[YG].today.length === 6 && rows().length === 0 && !JSON.stringify(x).includes('AAAA'), x.games[YG].today.map((e) => e.v));
+  ok('勇者：公開用の番号は、前と同じ作り方', x.games[YG].today[0].h === [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('nkw-rank:' + dev(3))))].slice(0, 5).map((q) => q.toString(16).padStart(2, '0')).join(''));
+  await send2(3, 160001); await send2(3, 170001); db.exec("DELETE FROM replays WHERE k LIKE '" + dev(3) + "%'"); x = await exp(); ok('勇者：動きがなくなった記録は、空で渡る（次で消える）', x.games[YG].pending.length === 1 && x.games[YG].pending[0].c === ''); await ver([{ g: YG, d: dev(3), t: x.games[YG].pending[0].t, ok: false, v: null }]);
+  for (let i = 0; i < 40; i++) await send2(100 + i, 5000 + i); x = await exp(); ok('勇者：確かめる動きは1回24件まで。上の順位から', x.games[YG].pending.length === 24 && x.games[YG].pending[0].v === 5039 && JSON.stringify(x).length < 200000, [x.games[YG].pending.length, JSON.stringify(x).length]);
+  await ver(x.games[YG].pending.map((e) => ({ g: YG, d: e.d, t: e.t, ok: true, v: e.v }))); x = await exp(); ok('勇者：残りは次の回で渡る', x.games[YG].pending.length === 16 && rows().length === 16);
+  await ver(x.games[YG].pending.map((e) => ({ g: YG, d: e.d, t: e.t, ok: true, v: e.v }))); await send2(200, 8800); await send2(200, 8900); clock += 4 * 864e5; await cron(); await send2(201, 8000); x = await exp();
+  await ver(x.games[YG].pending.map((e) => ({ g: YG, d: e.d, t: e.t, ok: true, v: e.v }))); ok('勇者：入れかわって使わなくなった古い動きも、いつか消える', rows().length === 0, rows().length);
+  ok('勇者：日がかわると今日は空から、歴代は残る', x.games[YG].today.length === 0 && x.games[YG].all.length > 40, x.games[YG].all.length);
+  let q = 0, big = 0; const p0 = env.DB.prepare; env.DB.prepare = (sql) => { q++; return p0(sql); };
+  for (const k of [3, 4, 5]) await send({ g: 'sara-hajiki-' + k, v: sv(12, 30), c: mv(12, 30), n: [1, 2], d: dev(3100 + k), t: tok() }); await sub(970, 9905); await std(970, 9991); q = 0; await send2(300, 154000); big = q; x = await exp(); const e6 = q - big;
+  const res = Object.entries(x.games).flatMap(([g, y]) => y.pending.map((z) => ({ g, d: z.d, t: z.t, ok: true, v: z.v }))), busy = Object.values(x.games).filter((y) => y.pending.length).length; q = 0; await ver(res); env.DB.prepare = p0;
+  ok('6つの表ぜんぶに確かめ待ちがあっても、表の読み書きは1回50まで', busy === 6 && big <= 15 && e6 <= 15 && q <= 45, { 受け取り: big, 書き出し: e6, 確かめ: q }); }
 console.log(ng ? `\n${ng} 件 NG` : '\n全部OK');
 process.exit(ng ? 1 : 0);
