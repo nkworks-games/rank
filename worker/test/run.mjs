@@ -164,5 +164,37 @@ ok('皿：100件をこえたら100位が線。同じ記録は送れず、少し�
   for (const k of [3, 4, 5]) await send({ g: 'sara-hajiki-' + k, v: sv(12, 30), c: mv(12, 30), n: [1, 2], d: dev(3100 + k), t: tok() }); await sub(970, 9905); await std(970, 9991); q = 0; await send2(300, 154000); big = q; x = await exp(); const e6 = q - big;
   const res = Object.entries(x.games).flatMap(([g, y]) => y.pending.map((z) => ({ g, d: z.d, t: z.t, ok: true, v: z.v }))), busy = Object.values(x.games).filter((y) => y.pending.length).length; q = 0; await ver(res); env.DB.prepare = p0;
   ok('6つの表ぜんぶに確かめ待ちがあっても、表の読み書きは1回50まで', busy === 6 && big <= 15 && e6 <= 15 && q <= 45, { 受け取り: big, 書き出し: e6, 確かめ: q }); }
+// 自分で打つ名前（ひらがな・カタカナ6文字まで）。使えない言葉の一覧は、見本のおだやかな言葉で試す（本物の一覧は、公開の置き場に書かない）
+{ const nm = (i, s, x = {}, h = {}) => W.fetch(req('/api/rank/name', { method: 'POST', headers: { 'content-type': 'application/json', 'x-nk-rank': '1', ...h }, body: JSON.stringify({ d: dev(i), n: [3, 4], s, t: tok(), ...x }) }), env).then(async (r) => ({ st: r.status, ...(await r.json()) }));
+  const setNg = (l) => db.prepare("INSERT INTO meta (k, v) VALUES ('ng', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").run(typeof l === 'string' ? l : JSON.stringify(l)), row = (i) => db.prepare('SELECT * FROM names WHERE d = ?').get(dev(i)), YG = 'yuusha-ie';
+  const find = (g, kind, i) => { const r = db.prepare('SELECT data FROM boards WHERE game = ? AND kind = ?').get(g, kind); return r && JSON.parse(r.data).find((e) => e.d === dev(i)); };
+  clock += 864e5; clock = Math.floor(clock / 864e5) * 864e5 + 5 * 3600e3; await cron();
+  ok('名前：一覧がまだない時は、打つ名前を受けつけない（言葉を選ぶ方は通る）', (await nm(5000, 'しろくま')).why === 'busy' && (await nm(5000, '')).ok === true && row(5000).s === '');
+  setNg('こわれた一覧'); ok('名前：一覧がこわれている時も受けつけない', (await nm(5000, 'しろくま')).why === 'busy');
+  setNg(['ばつ', '^まる', 'しかく$', '=さんかく', '+まるた', '+ばつぐん', 'びっくり', 'ー', '^っ', '変な行', 5]);
+  await sub(5001, 9950); await std(5001, 9992); { const t = tok(); tsAt[t] = clock - (9600 / 120 + 6) * 1000; await send({ g: YG, v: 7950, c: `1.${(9600).toString(36)}.0.0.1jk.` + 'A'.repeat(100), n: [1, 2], d: dev(5001), t }); }
+  const rev0 = (await exp()).rev, r1 = await nm(5001, ' しろ　くま '); const e1 = await exp();
+  ok('名前：のっている記録の名前が、全部の表で変わる（4つの表・3つのゲーム）', r1.ok && r1.s === 'しろくま' && r1.hit === 4 && [[DG, 'today'], ['kono-kori', 'all'], [YG, 'today'], [YG, 'all']].every(([g, k]) => find(g, k, 5001).s === 'しろくま' && find(g, k, 5001).n[0] === 3), r1);
+  ok('名前：変わった事が、書き出しに伝わる', e1.rev > rev0 && db.prepare("SELECT v FROM meta WHERE k = 'dirty'").get().v === '1');
+  await ver(Object.entries(e1.games).flatMap(([g, x]) => x.pending.map((y) => ({ g, d: y.d, t: y.t, ok: true, v: y.v })))); const e2 = await exp();
+  ok('名前：公開のファイルに名前が出る。言葉の番号もそのまま（前の部品でも表示できる）', [e2.games[DG].today, e2.games['kono-kori'].all, e2.games[YG].today, e2.games[YG].all].every((l) => { const e = l.find((x) => x.s === 'しろくま'); return e && e.n[0] === 3 && e.n[1] === 4; }));
+  ok('名前：確かめる動きは、名前とまざらない', !JSON.stringify(e2).includes(dev(5001)));
+  { const s = await sub(5001, 9960); ok('名前：次の記録にも、同じ名前がつく（送った側の言い分は使わない）', s.today.list.find((x) => x.me).s === 'しろくま' && (await sub(5001, 9965, { s: 'ばつ' })).today.list.find((x) => x.me).s === 'しろくま'); }
+  const why = async (list, w) => { const o = []; for (const x of list) { clock += 864e5; const r = await nm(5002, x); if (r.why !== w && !(w === 'ok' && r.ok)) o.push(x + ':' + (r.why || 'ok')); } return o; };
+  let bad = await why(['', 'あいうえおかき', 'abc', '山田', 'しろ!', 'ーーー', '<b>', 'あ'.repeat(50), '1い'].slice(1), 'form'); ok('名前：形がちがう物は断る（7文字・英字・漢字・記号・のばす棒だけ）', !bad.length, bad);
+  bad = await why(['ばつ', 'バツ', 'ﾊﾞﾂ', 'ばーつ', 'ばっつ', 'ばぁつ', 'おばつだ', 'ばばつつ', 'まるこ', 'まーる', 'ましかく', 'さんかく', 'サンカク', 'びっくり', 'ビックリだ', 'ばつまるた'], 'ng'); ok('名前：使えない言葉と、その書きかえを断る', !bad.length, bad);
+  bad = await why(['しろくま', 'シロクマ', 'くまー', 'ゔぃーな', 'だるまる', 'しかくい', 'さんかくだ', 'まるた', 'ばつぐん', 'びくり', 'あっあ', 'ｸﾛﾈｺ'], 'ok'); ok('名前：ふつうの名前は通す（始まりだけ・終わりだけ・ぴったりだけ・見のがす、も決まりどおり）', !bad.length, bad);
+  ok('名前：断られても、前の名前は残る', row(5002).s === 'クロネコ' && (await nm(5002, 'ばつ')).why === 'ng' && row(5002).s === 'クロネコ');
+  clock += 864e5; const many = []; for (let i = 0; i < 11; i++) many.push((await nm(5003, 'くま')).why || 'ok'); ok('名前：1日10回まで。11回目は断り、次の日はまた変えられる', many.filter((x) => x === 'ok').length === 10 && many[10] === 'many', many.length); clock += 864e5; ok('名前：次の日', (await nm(5003, 'くま')).ok);
+  ok('名前：券・目印・番号がおかしい物は断る', (await nm(5004, 'くま', { t: 'bad' })).why === 'human' && (await nm(5004, 'くま', {}, { 'x-nk-rank': '0' })).st === 400 && (await nm(5004, 'くま', { n: [40, 0] })).st === 400 && (await nm(5004, 'くま', { d: "a' OR 1=1" })).st === 400 && !row(5004) && (await W.fetch(req('/api/rank/name'), env)).status === 400);
+  ok('名前：出禁の端末は変えられない', (await nm(501, 'くま')).why === 'ban');
+  ok('名前：言葉を選び直すと、打った名前は消える', (await nm(5001, '', { n: [7, 8] })).ok && !('s' in find('kono-kori', 'all', 5001)) && find('kono-kori', 'all', 5001).n[0] === 7);
+  await nm(5001, 'わるいこ'); const L = await adm({ op: 'names' }); ok('管理：打たれた名前が新しい順に見られる', L.ok && L.names[0].s === 'わるいこ' && (await adm({ op: 'names' }, 'x')).st === 401, L.names.length);
+  ok('管理：名前だけ消せる。記録は残り、その言葉も次から断る', (await adm({ op: 'unname', d: dev(5001), word: 'わるいこ' })).ok && !('s' in find('kono-kori', 'all', 5001)) && find('kono-kori', 'all', 5001).v === 9992 && (await nm(5005, 'わるいこ')).why === 'ng');
+  ok('管理：打てなくした端末は、言葉を選ぶ方だけ使える', (await adm({ op: 'unname', d: dev(5001), stop: true })).ok && (await nm(5001, 'くま')).why === 'stop' && (await nm(5001, '')).ok === true);
+  ok('管理：一覧を直せる（形のおかしい行は入らない）', (await adm({ op: 'ng', list: ['ばつ', ' ^まる ', 'abc', '', 'ばつ', '=さんかく', '+まるた'] })).count === 4 && (await nm(5006, 'ばつ')).why === 'ng');
+  await Promise.all([std(5007, 9993), nm(5007, 'どうじ'), std(5008, 9994), nm(5008, 'いっしょ')]); ok('名前：記録と名前が同時に来ても、記録は消えない', find('kono-kori', 'all', 5007).v === 9993 && find('kono-kori', 'all', 5008).v === 9994);
+  { const c0 = cutB; clock = Math.floor(clock / 864e5) * 864e5 + 4 * 3600e3; await cron(); await sub(5009, 9999, { c: c0 }); await nm(5009, 'いちばん'); let x = await exp(); await ver(x.games[DG].pending.map((e) => ({ g: DG, d: e.d, t: e.t, ok: true, v: e.v }))); clock += 864e5; await cron(); x = await exp(); ok('名前：昨日の1位にも出る', x.games[DG].yday.s === 'いちばん' && x.games[DG].yday.v === 9999); await nm(5009, 'かえた'); x = await exp(); ok('名前：昨日の1位の名前も変わる', x.games[DG].yday.s === 'かえた'); }
+  let q = 0; const p0 = env.DB.prepare; env.DB.prepare = (sql) => { q++; return p0(sql); }; await nm(5001, ''); env.DB.prepare = p0; ok('名前：表の読み書きは1回50まで', q <= 40, q); }
 console.log(ng ? `\n${ng} 件 NG` : '\n全部OK');
 process.exit(ng ? 1 : 0);

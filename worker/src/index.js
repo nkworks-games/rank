@@ -2,6 +2,7 @@
 // 文書「お金がかからないランキングの付け方」の「作る時の決まり」どおり。入口は nkworks-games.com/api/rank/*
 //   POST /api/rank/submit   … ゲームから記録を受け取る（人間確認の券・形・線・1端末1記録を確かめて表へ）
 //   GET  /api/rank/export   … 自動処理（GitHub Actions）が表の中身を受け取る（GitHub の身分証で確かめる）
+//   POST /api/rank/name     … 名前を決める（言葉を選ぶ・ひらがなとカタカナで打つ）。もうのっている記録の名前も変える
 //   POST /api/rank/verify   … 自動処理が切り方を再生した結果を返す（合わない記録を消す）
 //   GET/POST /api/rank/admin … 自分用の管理ページ（合言葉つき）
 //   タイマー（1分ごと）     … 日付の切りかえと、変わった時だけ自動処理を呼ぶ
@@ -23,6 +24,7 @@ GAMES['sara-hajiki-3'] = SARA(48); GAMES['sara-hajiki-4'] = SARA(60); GAMES['sar
 GAMES['yuusha-ie'] = { order: 'high', min: 0, max: 200999, play: { hz: 120, sec: 90, max: 12600, late: 2400 }, timeCheck: null, firstLine: 3000, replay: true, body: 20000 };
 const KINDS = (g) => (g.boards === 'all' ? ['all'] : g.boards === 'day' ? ['today', 'yday'] : ['today', 'all', 'yday']); // そのゲームが持つ表だけを読む（1回に使える表の読み書きは50まで）
 const NAME_A = 40, NAME_B = 40;        // 名前の言葉の数（nk-rank.js の言葉の数と同じにする）
+const NICK_MAX = 6, NICK_DAY = 10;     // 打つ名前の文字の数・1台が1日に変えられる回数
 const KEEP = 300, SHOW = 100;          // 表に持つ数・公開する数
 const MAX_BODY = 4096;                 // 送信の大きさの上限（body を書いたゲームは、そのゲームだけ別）
 const MAX_ANY = 20000;                 // どのゲームでも、これより大きい送信は中身を見ずに断る
@@ -86,6 +88,56 @@ function okPlay(s, v, p) { // 動きの文字「決まりの版.刻みの数.番
 const okPace = (el, q, p) => { const need = ((q.n - q.r) / p.hz) * 1000; return el >= need - 3000 && el <= need + (q.r ? 30000 : 65000); }; // 整理券をもらってから届くまでの時間が、遊んだ長さと合うか（早すぎる＝作り物、遅すぎる＝時間をのばして遊んだ）
 async function seedOf(t) { return new DataView(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('nkw-seed:' + t))).getUint32(0); } // 整理券の番号（nk-rank.js の ticket と同じ作り方）
 
+// ===== [SEC:NICK] =====  自分で打つ名前（ひらがな・カタカナ・のばす棒だけ）
+// 使えない言葉の一覧は、ここ（公開の置き場）には書かず、表 meta の 'ng' に入れておく
+// 書き方：ばつ＝どこかに入っていたら断る／^ばつ＝始まりだけ／ばつ$＝終わりだけ／=ばつ＝ぴったり同じ時だけ／+ばつじるし＝この中に入っている分は見のがす
+const NG_FORM = /^([=+^]?)([ぁ-ゔァ-ヴー]{1,20})(\$?)$/;
+function cleanNick(s) { // 使える形なら、きれいにした名前。だめなら null（半角カタカナは全角に直す）
+  if (typeof s !== 'string' || s.length > 40) return null; s = s.normalize('NFKC').replace(/\s+/g, '');
+  return s.length <= NICK_MAX && /^[ぁ-ゔァ-ヴー]+$/.test(s) && /[ぁ-ゔァ-ヴ]/.test(s) ? s : null;
+}
+const LONG = /(?<=[あかさたなはまやらわがざだばぱゃ])ぁ+|(?<=[いきしちにひみりぎじぢびぴ])ぃ+|(?<=[うくすつぬふむゆるぐずづぶぷゅ])ぅ+|(?<=[えけせてねへめれげぜでべぺ])ぇ+|(?<=[おこそとのほもよろをごぞどぼぽょ])ぉ+/g; // のばしただけの小さい字（しぃ・まぁ）
+const foldNick = (s) => s.replace(/[ァ-ヴ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 96)).replace(LONG, '').replace(/[ぁぃぅぇぉっゃゅょゎ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 1)).replace(/ー/g, '').replace(/(.)\1+/g, '$1'); // くらべる形：カタカナ→ひらがな、小さい字→大きい字、のばす棒・のばしただけの小さい字・同じ字の続きをまとめる
+const noTsu = (s) => s.replace(/[っッ]/g, ''); // 間に「っ」をはさんで、すり抜けるのを防ぐ
+let ngSrc = null, ngRules = null; // 一覧は、変わった時だけ組み直す
+function ngOf(src) { // 一覧（JSON の文字）→ 判定の表 [ふつう, 「っ」を抜いた形]。読めなければ null
+  if (src === ngSrc) return ngRules; let list; try { list = JSON.parse(src); } catch { return null; } if (!Array.isArray(list)) return null;
+  const rs = list.map((w) => NG_FORM.exec(w)).filter(Boolean), make = (f, a) => a.map((m) => ({ t: m[1] + m[3], b: foldNick(f(m[2])) })).filter((r) => r.b);
+  ngSrc = src; return (ngRules = [make((x) => x, rs), make(noTsu, rs.filter((m) => m[1] === '+' || (!(m[1] + m[3]) && !/[っッ]/.test(m[2]))))]);
+}
+function nickHits(rules, name) { // 使えない言葉に当たるか
+  return rules.some((set, cut) => {
+    const f = foldNick(cut ? noTsu(name) : name), at = (b) => { const o = []; for (let i = f.indexOf(b); i >= 0; i = f.indexOf(b, i + 1)) o.push(i); return o; };
+    const pass = set.filter((r) => r.t === '+').flatMap((r) => at(r.b).map((i) => [i, i + r.b.length])), bad = (i, n) => i >= 0 && !pass.some(([x, y]) => x <= i && i + n <= y);
+    return set.some(({ t, b }) => (t === '=' ? f === b : t === '^' ? f.startsWith(b) && bad(0, b.length) : t === '$' ? f.endsWith(b) && bad(f.length - b.length, b.length) : t === '' && at(b).some((i) => bad(i, b.length))));
+  });
+}
+const okWords = (n) => Array.isArray(n) && n.length === 2 && n.every(Number.isInteger) && n[0] >= 0 && n[0] < NAME_A && n[1] >= 0 && n[1] < NAME_B;
+async function rename(env, d, f) { // その端末の記録がある表だけを読んで、名前を書きかえる（f＝1件を直す関数）。変えた表の数を返す。直せなければ -1
+  const rows = (await env.DB.prepare('SELECT game, kind FROM boards WHERE instr(data, ?) > 0').bind(d).all()).results; let hit = 0;
+  for (const { game, kind } of rows) {
+    let done = false;
+    for (let i = 0; i < 6 && !done; i++) { if (i) await nap(i); const b = await readBoard(env, game, kind), own = b.list.filter((e) => e.d === d); own.forEach(f); done = !own.length || (await writeBoard(env, game, kind, b)); if (done && own.length) hit++; }
+    if (!done) return -1;
+  }
+  if (hit) await markDirty(env); return hit;
+}
+async function setName(req, env, now) { // 確かめる順番：形 → 出禁 → 人間確認 → 回数 → 使えない言葉 → 保存
+  if (!shaped(req)) return json({ ok: false, why: 'shape' }, 400);
+  const raw = await req.text(); let b; try { b = raw.length > MAX_BODY ? null : JSON.parse(raw); } catch { b = null; }
+  if (!b || typeof b.d !== 'string' || !/^[a-z0-9]{16,32}$/.test(b.d) || !okWords(b.n)) return json({ ok: false, why: 'shape' }, 400);
+  const s = b.s ? cleanNick(b.s) : ''; if (s === null) return json({ ok: false, why: 'form' });
+  if (await env.DB.prepare('SELECT 1 FROM bans WHERE d = ?').bind(b.d).first()) return json({ ok: false, why: 'ban' }, 403);
+  const tv = await human(req, env, b.t); if (!tv.ok) return json({ ok: false, why: 'human', codes: tv.codes }, 403);
+  const old = await env.DB.prepare('SELECT at, x, c FROM names WHERE d = ?').bind(b.d).first(), c = old && dayOf(old.at) === dayOf(now) ? old.c + 1 : 1;
+  if (s && old && old.x) return json({ ok: false, why: 'stop' }); if (c > NICK_DAY) return json({ ok: false, why: 'many' });
+  const rules = s ? ngOf(await getMeta(env, 'ng', '')) : null; if (s && !rules) return json({ ok: false, why: 'busy' }, 503); // 一覧が読めない時は、打つ名前を受けつけない
+  const bad = !!s && nickHits(rules, s), up = (v) => env.DB.prepare('INSERT INTO names (d, s, at, x, c) VALUES (?, ?, ?, 0, ?) ON CONFLICT(d) DO UPDATE SET ' + (v === null ? '' : 's = excluded.s, ') + 'at = excluded.at, c = excluded.c').bind(b.d, v || '', now, c).run();
+  await up(bad ? null : s); if (bad) return json({ ok: false, why: 'ng' });
+  const hit = await rename(env, b.d, (e) => { e.n = b.n; if (s) e.s = s; else delete e.s; });
+  return hit < 0 ? json({ ok: false, why: 'busy' }, 503) : json({ ok: true, s, n: b.n, hit });
+}
+
 // ===== [SEC:BOARD] =====  1ゲーム3行（today・yday・all）。1行にランキング全体を JSON で持つ
 async function readBoard(env, game, kind) {
   const r = await env.DB.prepare('SELECT day, data, ver FROM boards WHERE game = ? AND kind = ?').bind(game, kind).first();
@@ -135,7 +187,7 @@ async function publicView(g, list, me) { // 公開する形：確かめ済みの
     if (e.k !== 1 && !own) continue;
     rank++;
     if (own) mine = { r: rank, v: e.v, k: e.k };
-    if (rank <= SHOW) out.push({ r: rank, v: e.v, n: e.n, h: e.h || (await hashId(e.d)), ...(own ? { me: 1 } : {}) });
+    if (rank <= SHOW) out.push({ r: rank, v: e.v, n: e.n, ...(e.s ? { s: e.s } : {}), h: e.h || (await hashId(e.d)), ...(own ? { me: 1 } : {}) });
   }
   return { list: out, mine };
 }
@@ -147,8 +199,14 @@ function putEntry(g, b, e) { // 1端末1記録：同じ端末は自己ベスト�
 }
 
 // ===== [SEC:SUBMIT] =====  確かめる順番：形 → ゲームID → 開始券 → 時間 → つじつま → 線 → 保存
+const shaped = (req) => req.method === 'POST' && req.headers.get('x-nk-rank') === '1' && (req.headers.get('content-type') || '').includes('application/json');
+async function human(req, env, t) { // 開始券（Turnstile）：1回きり・5分で切れる。取った時刻（at）も返る
+  const tv = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: new URLSearchParams({ secret: env.TURNSTILE_SECRET || '', response: String(t || ''), remoteip: req.headers.get('cf-connecting-ip') || '' }) }).then((r) => r.json()).catch(() => null);
+  const host = !!tv && !!tv.hostname && tv.hostname !== SITE_HOST, act = !!tv && !!tv.action && tv.action !== 'rank';
+  return tv && tv.success && !host && !act ? { ok: true, at: Date.parse(tv.challenge_ts) } : { ok: false, codes: tv ? (tv['error-codes'] || []).concat(host ? ['host'] : [], act ? ['action'] : []) : ['net'] }; // 断った理由の番号だけ返す（合言葉の中身は出さない）
+}
 async function submit(req, env, now) {
-  if (req.method !== 'POST' || req.headers.get('x-nk-rank') !== '1' || !(req.headers.get('content-type') || '').includes('application/json')) return json({ ok: false, why: 'shape' }, 400);
+  if (!shaped(req)) return json({ ok: false, why: 'shape' }, 400);
   const raw = await req.text(); if (raw.length > MAX_ANY) return json({ ok: false, why: 'size' }, 413);
   let b; try { b = JSON.parse(raw); } catch { return json({ ok: false, why: raw.length > MAX_BODY ? 'size' : 'shape' }, raw.length > MAX_BODY ? 413 : 400); }
   const g = GAMES[b && b.g]; if (raw.length > ((g && g.body) || MAX_BODY)) return json({ ok: false, why: 'size' }, 413);
@@ -156,19 +214,18 @@ async function submit(req, env, now) {
   if (g.boards === 'day' && b.day !== dayOf(now)) return json({ ok: false, why: 'day', day: dayOf(now) }, 400); // 0時をまたいだ記録・前の日のお題の記録はのせない
   if (typeof b.d !== 'string' || !/^[a-z0-9]{16,32}$/.test(b.d)) return json({ ok: false, why: 'shape' }, 400);
   if (await env.DB.prepare('SELECT 1 FROM bans WHERE d = ?').bind(b.d).first()) return json({ ok: false, why: 'ban' }, 403);
-  // 開始券（Turnstile）：1回きり・5分で切れる。取った時刻も返る
-  const tv = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: new URLSearchParams({ secret: env.TURNSTILE_SECRET || '', response: String(b.t || ''), remoteip: req.headers.get('cf-connecting-ip') || '' }) }).then((r) => r.json()).catch(() => null);
-  if (!tv || !tv.success || (tv.hostname && tv.hostname !== SITE_HOST) || (tv.action && tv.action !== 'rank')) return json({ ok: false, why: 'human', codes: tv ? (tv['error-codes'] || []).concat(tv.hostname && tv.hostname !== SITE_HOST ? ['host'] : [], tv.action && tv.action !== 'rank' ? ['action'] : []) : ['net'] }, 403); // 断った理由の番号だけ返す（合言葉の中身は出さない）
-  if (g.timeCheck) { const el = now - Date.parse(tv.challenge_ts); if (!(el >= g.timeCheck[0] && el <= g.timeCheck[1])) return json({ ok: false, why: 'time' }, 400); }
+  const tv = await human(req, env, b.t); if (!tv.ok) return json({ ok: false, why: 'human', codes: tv.codes }, 403);
+  if (g.timeCheck) { const el = now - tv.at; if (!(el >= g.timeCheck[0] && el <= g.timeCheck[1])) return json({ ok: false, why: 'time' }, 400); }
   // つじつま：ありえる範囲・切り方の形・名前の番号
   const v = b.v, n = b.n;
   if (!Number.isInteger(v) || v < g.min || v > g.max) return json({ ok: false, why: 'value' }, 400);
   if (g.cuts && !decCuts(b.c, g.cuts)) return json({ ok: false, why: 'value' }, 400);
   if (g.moves && !okMoves(b.c, v, g.moves)) return json({ ok: false, why: 'value' }, 400);
-  if (g.play) { const q = okPlay(b.c, v, g.play); if (!q) return json({ ok: false, why: 'value' }, 400); if (!okPace(now - Date.parse(tv.challenge_ts), q, g.play)) return json({ ok: false, why: 'time' }, 400); }
-  if (!Array.isArray(n) || n.length !== 2 || !Number.isInteger(n[0]) || !Number.isInteger(n[1]) || n[0] < 0 || n[0] >= NAME_A || n[1] < 0 || n[1] >= NAME_B) return json({ ok: false, why: 'name' }, 400);
+  if (g.play) { const q = okPlay(b.c, v, g.play); if (!q) return json({ ok: false, why: 'value' }, 400); if (!okPace(now - tv.at, q, g.play)) return json({ ok: false, why: 'time' }, 400); }
+  if (!okWords(n)) return json({ ok: false, why: 'name' }, 400);
+  const nk = await env.DB.prepare("SELECT s FROM names WHERE d = ? AND x = 0 AND s <> ''").bind(b.d).first(); // 打った名前があれば、記録につける（名前は setName で確かめ済み）
   // 線と保存（版番号がずれたら読み直してやり直す）
-  const e = { v, n, d: b.d, c: g.cuts || g.moves ? b.c : undefined, t: now, k: g.replay ? 0 : 1, h: await hashId(b.d) }, none = { list: [], mine: null };
+  const e = { v, n, s: nk ? nk.s : undefined, d: b.d, c: g.cuts || g.moves ? b.c : undefined, t: now, k: g.replay ? 0 : 1, h: await hashId(b.d) }, none = { list: [], mine: null };
   let kept = !g.play; const keep = async () => { if (!kept) { await env.DB.prepare('INSERT OR REPLACE INTO replays (game, k, t, s, c) VALUES (?, ?, ?, ?, ?)').bind(b.g, b.d + ':' + now, now, await seedOf(b.t), b.c).run(); kept = true; } }; // 動きを先に置いてから、表にのせる
   if (g.boards === 'all') { // 歴代だけのゲーム
     for (let i = 0; i < 10; i++) {
@@ -214,7 +271,7 @@ async function exportAll(env, now, moves = true) { // moves＝確かめる動き
       for (const e of some) { const r = has.get(e.d + ':' + e.t); uniq.push({ d: e.d, t: e.t, v: e.v, s: r ? r.s : 0, c: r ? r.c : '' }); }
     }
     games[id] = { day: today.day, line: (allOnly ? lineAll(g, all) : lineOf(g, today, yday, now)).v, today: (await publicView(g, today.list)).list, all: (await publicView(g, all.list)).list, pending: uniq };
-    if (dayOnly) { const y1 = yday.list.filter((e) => e.k === 1).sort(better(g))[0]; games[id].yday = y1 ? { day: yday.day, v: y1.v, n: y1.n, c: y1.c } : null; } // 昨日の1位（答え合わせ用に、切り方もつける）
+    if (dayOnly) { const y1 = yday.list.filter((e) => e.k === 1).sort(better(g))[0]; games[id].yday = y1 ? { day: yday.day, v: y1.v, n: y1.n, ...(y1.s ? { s: y1.s } : {}), c: y1.c } : null; } // 昨日の1位（答え合わせ用に、切り方もつける）
   }
   return { now, rev: Number(await getMeta(env, 'rev', '0')), games };
 }
@@ -254,17 +311,28 @@ async function tick(env, now) {
 // ===== [SEC:ADMIN] =====  自分用の管理ページ（合言葉は本人が入れる。ページには何も書いていない）
 const ADMIN_HTML = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>ランキング管理</title>
 <style>body{font:15px system-ui,sans-serif;margin:16px;max-width:760px}input,select,button{font:inherit;padding:6px}table{border-collapse:collapse;width:100%;margin-top:10px}td,th{border-bottom:1px solid #ddd;padding:4px 6px;text-align:left;font-size:13px}button.x{color:#b00}</style>
-<h1>ランキング管理</h1><p><input id="k" type="password" placeholder="管理の合言葉" autocomplete="off"> <select id="g"></select> <button id="go">見る</button></p><p id="msg"></p><div id="out"></div>
+<h1>ランキング管理</h1><p><input id="k" type="password" placeholder="管理の合言葉" autocomplete="off"> <select id="g"></select> <button id="go">見る</button> <button id="nm">打たれた名前</button></p><p id="msg"></p><div id="out"></div>
 <script>const G=${JSON.stringify(Object.keys(GAMES))};const $=i=>document.getElementById(i);G.forEach(g=>$('g').add(new Option(g,g)));
 async function call(b){const r=await fetch('/api/rank/admin',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+$('k').value},body:JSON.stringify(b)});return r.json()}
 async function show(){const r=await call({op:'list',g:$('g').value});if(!r.ok){$('msg').textContent='合言葉がちがうか、表がありません';return}$('msg').textContent='今日 '+r.today.length+'件 / 歴代 '+r.all.length+'件 / 出禁 '+r.bans.length+'台';
-$('out').innerHTML=['today','all'].map(k=>'<h2>'+(k==='today'?'今日':'歴代')+'</h2><table><tr><th>記録</th><th>名前</th><th>確かめ</th><th>端末</th><th>時刻</th><th></th></tr>'+r[k].map(e=>'<tr><td>'+e.v+'</td><td>'+e.n+'</td><td>'+(e.k?'済':'まだ')+'</td><td>'+e.d.slice(0,8)+'…</td><td>'+new Date(e.t).toLocaleString('ja-JP')+'</td><td><button class="x" data-d="'+e.d+'" data-t="'+e.t+'">消して出禁</button></td></tr>').join('')+'</table>').join('');
+$('out').innerHTML=['today','all'].map(k=>'<h2>'+(k==='today'?'今日':'歴代')+'</h2><table><tr><th>記録</th><th>名前</th><th>確かめ</th><th>端末</th><th>時刻</th><th></th></tr>'+r[k].map(e=>'<tr><td>'+e.v+'</td><td>'+(e.s||e.n)+'</td><td>'+(e.k?'済':'まだ')+'</td><td>'+e.d.slice(0,8)+'…</td><td>'+new Date(e.t).toLocaleString('ja-JP')+'</td><td><button class="x" data-d="'+e.d+'" data-t="'+e.t+'">消して出禁</button></td></tr>').join('')+'</table>').join('');
 document.querySelectorAll('button.x').forEach(b=>b.onclick=async()=>{if(!confirm('この記録を消して、この端末を出禁にしますか？'))return;await call({op:'ban',g:$('g').value,d:b.dataset.d});show()})}
-$('go').onclick=show;</script>`;
+$('go').onclick=show;
+async function names(){const r=await call({op:'names'});if(!r.ok){$('msg').textContent='合言葉がちがいます';return}const E=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');$('msg').textContent='打たれた名前 '+r.names.length+'件（新しい順）';
+$('out').innerHTML='<table><tr><th>名前</th><th>時刻</th><th>端末</th><th></th></tr>'+r.names.map(e=>'<tr><td>'+(e.x?'（止めた端末）':E(e.s))+'</td><td>'+new Date(e.at).toLocaleString('ja-JP')+'</td><td>'+E(e.d.slice(0,8))+'…</td><td>'+(e.x?'':'<button class="x" data-d="'+E(e.d)+'" data-w="'+E(e.s)+'" data-m="1">消す</button> <button class="x" data-d="'+E(e.d)+'" data-w="'+E(e.s)+'" data-m="2">消して、この言葉も断る</button> <button class="x" data-d="'+E(e.d)+'" data-w="'+E(e.s)+'" data-m="3">消して、打てなくする</button>')+'</td></tr>').join('')+'</table><h2>使えない言葉（1行に1つ。そのまま＝どこかに入っていたら断る、^＝始まりだけ、最後に$＝終わりだけ、=＝ぴったり同じ時だけ、+＝見のがす）</h2><textarea id="ng" rows="12" style="width:100%;font:inherit"></textarea><p><button id="sv">一覧を保存</button></p>';$('ng').value=r.ng.join('\\n');
+$('sv').onclick=async()=>{const q=await call({op:'ng',list:$('ng').value.split('\\n')});$('msg').textContent=q.ok?'保存しました（'+q.count+'個）':'保存できませんでした'};
+document.querySelectorAll('button.x').forEach(b=>b.onclick=async()=>{if(!confirm('「'+b.dataset.w+'」を消しますか？記録は残り、名前だけ、えらぶ言葉に戻ります'))return;await call({op:'unname',d:b.dataset.d,word:b.dataset.m==='2'?b.dataset.w:'',stop:b.dataset.m==='3'});names()})}
+$('nm').onclick=names;</script>`;
 async function admin(req, env, now) {
   if (req.method === 'GET') return new Response(ADMIN_HTML, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
   if (!authed(req, env.ADMIN_KEY)) return json({ ok: false }, 401);
   let b; try { b = await req.json(); } catch { return json({ ok: false }, 400); }
+  if (b.op === 'names') { let ng = []; try { ng = JSON.parse(await getMeta(env, 'ng', '[]')); } catch { ng = []; } return json({ ok: true, names: (await env.DB.prepare("SELECT d, s, at, x FROM names WHERE s <> '' OR x = 1 ORDER BY at DESC LIMIT 300").all()).results, ng }); }
+  if (b.op === 'ng' && Array.isArray(b.list)) { const list = [...new Set(b.list.map((w) => String(w).trim()).filter((w) => NG_FORM.test(w)))]; await setMeta(env, 'ng', JSON.stringify(list)); return json({ ok: true, count: list.length }); }
+  if (b.op === 'unname' && typeof b.d === 'string') { // 打った名前だけを消す（記録は残り、えらんだ言葉の名前に戻る）。word＝その言葉も断る、stop＝その端末は、もう打てない
+    if (b.word && cleanNick(b.word)) { let ng = []; try { ng = JSON.parse(await getMeta(env, 'ng', '[]')); } catch { ng = []; } if (!ng.includes(b.word)) await setMeta(env, 'ng', JSON.stringify([...ng, b.word])); }
+    await env.DB.prepare("UPDATE names SET s = '', x = MAX(x, ?) WHERE d = ?").bind(b.stop ? 1 : 0, b.d).run(); return json({ ok: (await rename(env, b.d, (e) => { delete e.s; })) >= 0 });
+  }
   const id = b.g; if (!GAMES[id]) return json({ ok: false }, 400);
   if (b.op === 'list') {
     const t = await readBoard(env, id, 'today'), a = await readBoard(env, id, 'all'), bans = await env.DB.prepare('SELECT d FROM bans').all();
@@ -285,6 +353,7 @@ export default {
     const now = Date.now(), p = new URL(req.url).pathname;
     try {
       if (p === '/api/rank/submit') return await submit(req, env, now);
+      if (p === '/api/rank/name') return await setName(req, env, now);
       if (p === '/api/rank/export') return (await githubJob(req, env, now)) ? json(await exportAll(env, now)) : json({ ok: false }, 401);
       if (p === '/api/rank/verify') return req.method === 'POST' && (await githubJob(req, env, now)) ? await verify(req, env, now) : json({ ok: false }, 401);
       if (p === '/api/rank/admin') return await admin(req, env, now);
