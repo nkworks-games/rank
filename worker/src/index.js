@@ -22,10 +22,12 @@ GAMES['sara-hajiki-3'] = SARA(48); GAMES['sara-hajiki-4'] = SARA(60); GAMES['sar
 // play：指の動きを丸ごと受け取り、自動処理が同じ1回を遊び直して確かめる（hz＝1秒の刻み、sec＝逃げきる秒、max＝刻みの上限、late＝整理券が届くまでの刻みの上限）。
 //   攻撃の出方は整理券（人間確認の券）の番号で決まるので、楽な出方をえらんで送ることはできない。動きは5KBほどあるので、表とは別の replays に置き、確かめたら消す（body＝このゲームだけの送信の大きさ）
 GAMES['yuusha-ie'] = { order: 'high', min: 0, max: 200999, play: { hz: 120, sec: 90, max: 12600, late: 2400 }, timeCheck: null, firstLine: 3000, replay: true, body: 20000 };
-// 新品のソファ、何％届く？（今日と歴代の両方）。v は 残った％×100（8766＝87.66％）。大きいほど上。
-// drag：指の動きを丸ごと受け取り、自動処理が本物のページの計算で運び直して確かめる（max＝つかんで動かした刻みの上限。120刻み＝1秒）。家は毎回同じなので、整理券はいらない。動きは replays に置き、確かめたら消す
-GAMES['shinpin-sofa'] = { order: 'high', min: 100, max: 10000, drag: { max: 72000 }, timeCheck: null, firstLine: 4000, replay: true, body: 20000 };
+// 新品のソファ、何％届く？（shinpin-sofa＝いつもの家・歴代だけ／shinpin-sofa-day＝今日の部屋・今日だけ。毎日0時に家の形が変わる）。v は 残った％×100（8766＝87.66％）。大きいほど上。
+// drag：指の動きを丸ごと受け取り、自動処理が本物のページの計算で運び直して確かめる（max＝つかんで動かした刻みの上限。120刻み＝1秒）。家は全員同じなので、整理券はいらない。動きは replays に置き、確かめたら消す（今日の部屋の1位の分だけは、次の日に「きのうの1位の運び方」で見せるので残す）
+GAMES['shinpin-sofa'] = { order: 'high', min: 100, max: 10000, drag: { max: 72000 }, timeCheck: null, firstLine: 4000, replay: true, body: 20000, boards: 'all' };
+GAMES['shinpin-sofa-day'] = { ...GAMES['shinpin-sofa'], firstLine: 3000, boards: 'day' };
 const MOVIE = (g) => !!(g.play || g.drag); // 動きを丸ごと送るゲームか
+const top1 = (g, list) => list.filter((e) => e.k === 1).sort(better(g))[0]; // 確かめ済みの1位
 const KINDS = (g) => (g.boards === 'all' ? ['all'] : g.boards === 'day' ? ['today', 'yday'] : ['today', 'all', 'yday']); // そのゲームが持つ表だけを読む（1回に使える表の読み書きは50まで）
 const NAME_A = 40, NAME_B = 40;        // 名前の言葉の数（nk-rank.js の言葉の数と同じにする）
 const NICK_MAX = 6, NICK_DAY = 10;     // 打つ名前の文字の数・1台が1日に変えられる回数
@@ -241,7 +243,7 @@ async function submit(req, env, now) {
       if (i) await nap(i);
       const all = await readBoard(env, b.g, 'all'), line = lineAll(g, all); all.day = 0;
       if (!passLine(g, v, line)) return json({ ok: false, why: 'line', line: line.v });
-      const put = putEntry(g, all, { ...e }); if (put && !(await writeBoard(env, b.g, 'all', all))) continue;
+      const put = putEntry(g, all, { ...e }); if (put) await keep(); if (put && !(await writeBoard(env, b.g, 'all', all))) continue;
       if (put) await markDirty(env);
       return json({ ok: true, saved: put, day: dayOf(now), today: none, all: await publicView(g, all.list, b.d), line: lineAll(g, all).v });
     }
@@ -277,10 +279,13 @@ async function exportAll(env, now, moves = true) { // moves＝確かめる動き
     if (MOVIE(g)) { // 動きは、上の方から AT_ONCE 件だけ。置き場にない物は c が空＝確かめられないので、次で消える
       const some = moves ? uniq.sort(better(g)).slice(0, AT_ONCE) : [], has = new Map(); uniq.length = 0;
       if (some.length) for (const r of (await env.DB.prepare('SELECT k, s, c FROM replays WHERE game = ? AND k IN (SELECT value FROM json_each(?))').bind(id, JSON.stringify(some.map((e) => e.d + ':' + e.t))).all()).results) has.set(r.k, r);
-      for (const e of some) { const r = has.get(e.d + ':' + e.t); uniq.push({ d: e.d, t: e.t, v: e.v, s: r ? r.s : 0, c: r ? r.c : '' }); }
+      for (const e of some) { const r = has.get(e.d + ':' + e.t); uniq.push({ d: e.d, t: e.t, v: e.v, s: r ? r.s : 0, c: r ? r.c : '', ...(e.day ? { day: e.day } : {}) }); }
     }
     games[id] = { day: today.day, line: (allOnly ? lineAll(g, all) : lineOf(g, today, yday, now)).v, today: (await publicView(g, today.list)).list, all: (await publicView(g, all.list)).list, pending: uniq };
-    if (dayOnly) { const y1 = yday.list.filter((e) => e.k === 1).sort(better(g))[0]; games[id].yday = y1 ? { day: yday.day, v: y1.v, n: y1.n, ...(y1.s ? { s: y1.s } : {}), c: y1.c } : null; } // 昨日の1位（答え合わせ用に、切り方もつける）
+    if (dayOnly) { // 動きを丸ごと送るゲームは、1位の動きを replays から読む（なければ出さない）
+      const y1 = top1(g, yday.list), c = y1 && MOVIE(g) ? ((await env.DB.prepare('SELECT c FROM replays WHERE game = ? AND k = ?').bind(id, y1.d + ':' + y1.t).first()) || {}).c : y1 && y1.c;
+      games[id].yday = y1 && c ? { day: yday.day, v: y1.v, n: y1.n, ...(y1.s ? { s: y1.s } : {}), c } : null;
+    } // 昨日の1位（答え合わせ用に、切り方もつける）
   }
   return { now, rev: Number(await getMeta(env, 'rev', '0')), games };
 }
@@ -289,7 +294,7 @@ async function verify(req, env, now) {
   const by = {}; for (const r of (b.results || [])) { if (GAMES[r.g]) (by[r.g] = by[r.g] || []).push(r); }
   let changed = false;
   for (const id of Object.keys(by)) {
-    let done = true;
+    let done = true; const hold = []; // hold＝消さずに残す動き（今日の部屋の、今日ときのうの1位）
     for (const kind of KINDS(GAMES[id])) {
       for (let i = 0; i < 5; i++) {
         const bd = await readBoard(env, id, kind); if (!bd.exists) break; let ch = false;
@@ -298,11 +303,12 @@ async function verify(req, env, now) {
           if (r.ok && r.v === bd.list[j].v) { if (bd.list[j].k !== 1) { bd.list[j].k = 1; if (GAMES[id].moves) delete bd.list[j].c; ch = true; } }
           else { bd.list.splice(j, 1); ch = true; } // 再生した結果と合わない記録は消す
         }
+        if (GAMES[id].boards === 'day') { const q = top1(GAMES[id], bd.list); if (q) hold.push(q.d + ':' + q.t); }
         if (!ch) break; for (const e of bd.list.filter((x) => !x.h).slice(0, 60)) e.h = await hashId(e.d); // 前からある記録にも、公開用の番号を少しずつ書いておく
         if (await writeBoard(env, id, kind, bd)) { changed = true; break; } if (i === 4) done = false;
       }
     }
-    if (MOVIE(GAMES[id]) && done) await env.DB.prepare('DELETE FROM replays WHERE game = ? AND (t < ? OR k IN (SELECT value FROM json_each(?)))').bind(id, now - 3 * 864e5, JSON.stringify(by[id].map((r) => r.d + ':' + r.t))).run(); // 確かめ終わった動きと、3日より前の残りを消す
+    if (MOVIE(GAMES[id]) && done) await env.DB.prepare('DELETE FROM replays WHERE game = ? AND (t < ? OR k IN (SELECT value FROM json_each(?)))').bind(id, now - 3 * 864e5, JSON.stringify(by[id].map((r) => r.d + ':' + r.t).filter((k) => !hold.includes(k)))).run(); // 確かめ終わった動きと、3日より前の残りを消す
   }
   if (changed) await markDirty(env);
   return json(await exportAll(env, now, false));
