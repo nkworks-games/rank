@@ -22,6 +22,10 @@ GAMES['sara-hajiki-3'] = SARA(48); GAMES['sara-hajiki-4'] = SARA(60); GAMES['sar
 // play：指の動きを丸ごと受け取り、自動処理が同じ1回を遊び直して確かめる（hz＝1秒の刻み、sec＝逃げきる秒、max＝刻みの上限、late＝整理券が届くまでの刻みの上限）。
 //   攻撃の出方は整理券（人間確認の券）の番号で決まるので、楽な出方をえらんで送ることはできない。動きは5KBほどあるので、表とは別の replays に置き、確かめたら消す（body＝このゲームだけの送信の大きさ）
 GAMES['yuusha-ie'] = { order: 'high', min: 0, max: 200999, play: { hz: 120, sec: 90, max: 12600, late: 2400 }, timeCheck: null, firstLine: 3000, replay: true, body: 20000 };
+// 新品のソファ、何％届く？（今日と歴代の両方）。v は 残った％×100（8766＝87.66％）。大きいほど上。
+// drag：指の動きを丸ごと受け取り、自動処理が本物のページの計算で運び直して確かめる（max＝つかんで動かした刻みの上限。120刻み＝1秒）。家は毎回同じなので、整理券はいらない。動きは replays に置き、確かめたら消す
+GAMES['shinpin-sofa'] = { order: 'high', min: 100, max: 10000, drag: { max: 72000 }, timeCheck: null, firstLine: 4000, replay: true, body: 20000 };
+const MOVIE = (g) => !!(g.play || g.drag); // 動きを丸ごと送るゲームか
 const KINDS = (g) => (g.boards === 'all' ? ['all'] : g.boards === 'day' ? ['today', 'yday'] : ['today', 'all', 'yday']); // そのゲームが持つ表だけを読む（1回に使える表の読み書きは50まで）
 const NAME_A = 40, NAME_B = 40;        // 名前の言葉の数（nk-rank.js の言葉の数と同じにする）
 const NICK_MAX = 6, NICK_DAY = 10;     // 打つ名前の文字の数・1台が1日に変えられる回数
@@ -84,6 +88,10 @@ function okPlay(s, v, p) { // 動きの文字「決まりの版.刻みの数.番
   const n = parseInt(m[1], 36), r = parseInt(m[2], 36), end = v >= 100000; if (!(n > 0 && n <= p.max && r <= p.late && r <= n)) return null;
   if (end ? v < 101000 || v % 1000 > p.sec * 2.5 : v >= p.sec * 100) return null; // 壺0％で逃げきり・ありえない回数の紙一重・逃げきっていないのに90秒
   const sec = end ? p.sec : v / 100, t = n / p.hz; return t >= sec - 0.02 && t <= sec + 15 ? { n, r } : null; // 刻みの数は、記録の秒数＋止まる演出の分だけ
+}
+function okDrag(s, p) { // 指の動きの文字「決まりの版.刻みの数.動きの数.動き」の形。本当に届くか・何％かは、自動処理が運び直して確かめる
+  const m = typeof s === 'string' && s.length <= 17100 && /^[0-9a-z]{1,3}\.([0-9a-z]{1,4})\.([0-9a-z]{1,4})\.[A-Za-z0-9_-]+$/.exec(s); if (!m) return false;
+  const n = parseInt(m[1], 36), k = parseInt(m[2], 36); return n >= 120 && n <= p.max && k > 0 && k <= n * 2 + 8;
 }
 const okPace = (el, q, p) => { const need = ((q.n - q.r) / p.hz) * 1000; return el >= need - 3000 && el <= need + (q.r ? 30000 : 65000); }; // 整理券をもらってから届くまでの時間が、遊んだ長さと合うか（早すぎる＝作り物、遅すぎる＝時間をのばして遊んだ）
 async function seedOf(t) { return new DataView(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('nkw-seed:' + t))).getUint32(0); } // 整理券の番号（nk-rank.js の ticket と同じ作り方）
@@ -222,11 +230,12 @@ async function submit(req, env, now) {
   if (g.cuts && !decCuts(b.c, g.cuts)) return json({ ok: false, why: 'value' }, 400);
   if (g.moves && !okMoves(b.c, v, g.moves)) return json({ ok: false, why: 'value' }, 400);
   if (g.play) { const q = okPlay(b.c, v, g.play); if (!q) return json({ ok: false, why: 'value' }, 400); if (!okPace(now - tv.at, q, g.play)) return json({ ok: false, why: 'time' }, 400); }
+  if (g.drag && !okDrag(b.c, g.drag)) return json({ ok: false, why: 'value' }, 400);
   if (!okWords(n)) return json({ ok: false, why: 'name' }, 400);
   const nk = await env.DB.prepare("SELECT s FROM names WHERE d = ? AND x = 0 AND s <> ''").bind(b.d).first(); // 打った名前があれば、記録につける（名前は setName で確かめ済み）
   // 線と保存（版番号がずれたら読み直してやり直す）
   const e = { v, n, s: nk ? nk.s : undefined, d: b.d, c: g.cuts || g.moves ? b.c : undefined, t: now, k: g.replay ? 0 : 1, h: await hashId(b.d) }, none = { list: [], mine: null };
-  let kept = !g.play; const keep = async () => { if (!kept) { await env.DB.prepare('INSERT OR REPLACE INTO replays (game, k, t, s, c) VALUES (?, ?, ?, ?, ?)').bind(b.g, b.d + ':' + now, now, await seedOf(b.t), b.c).run(); kept = true; } }; // 動きを先に置いてから、表にのせる
+  let kept = !MOVIE(g); const keep = async () => { if (!kept) { await env.DB.prepare('INSERT OR REPLACE INTO replays (game, k, t, s, c) VALUES (?, ?, ?, ?, ?)').bind(b.g, b.d + ':' + now, now, await seedOf(b.t), b.c).run(); kept = true; } }; // 動きを先に置いてから、表にのせる
   if (g.boards === 'all') { // 歴代だけのゲーム
     for (let i = 0; i < 10; i++) {
       if (i) await nap(i);
@@ -265,7 +274,7 @@ async function exportAll(env, now, moves = true) { // moves＝確かめる動き
     // 確かめ前の記録。day は、その記録のお題の日（毎日お題が変わるゲームだけ。昨日の1位を正しく決めるため、昨日の分も確かめる）
     const pend = [...today.list.map((e) => [e, dayOnly ? today.day : 0]), ...all.list.map((e) => [e, 0]), ...(dayOnly ? yday.list.map((e) => [e, yday.day]) : [])].filter(([e]) => e.k !== 1).map(([e, day]) => ({ d: e.d, t: e.t, v: e.v, c: e.c, ...(day ? { day } : {}) }));
     const uniq = []; const seen = new Set(); for (const e of pend) { const k = e.d + ':' + e.t; if (!seen.has(k)) { seen.add(k); uniq.push(e); } }
-    if (g.play) { // 動きは、上の方から AT_ONCE 件だけ。置き場にない物は c が空＝確かめられないので、次で消える
+    if (MOVIE(g)) { // 動きは、上の方から AT_ONCE 件だけ。置き場にない物は c が空＝確かめられないので、次で消える
       const some = moves ? uniq.sort(better(g)).slice(0, AT_ONCE) : [], has = new Map(); uniq.length = 0;
       if (some.length) for (const r of (await env.DB.prepare('SELECT k, s, c FROM replays WHERE game = ? AND k IN (SELECT value FROM json_each(?))').bind(id, JSON.stringify(some.map((e) => e.d + ':' + e.t))).all()).results) has.set(r.k, r);
       for (const e of some) { const r = has.get(e.d + ':' + e.t); uniq.push({ d: e.d, t: e.t, v: e.v, s: r ? r.s : 0, c: r ? r.c : '' }); }
@@ -293,7 +302,7 @@ async function verify(req, env, now) {
         if (await writeBoard(env, id, kind, bd)) { changed = true; break; } if (i === 4) done = false;
       }
     }
-    if (GAMES[id].play && done) await env.DB.prepare('DELETE FROM replays WHERE game = ? AND (t < ? OR k IN (SELECT value FROM json_each(?)))').bind(id, now - 3 * 864e5, JSON.stringify(by[id].map((r) => r.d + ':' + r.t))).run(); // 確かめ終わった動きと、3日より前の残りを消す
+    if (MOVIE(GAMES[id]) && done) await env.DB.prepare('DELETE FROM replays WHERE game = ? AND (t < ? OR k IN (SELECT value FROM json_each(?)))').bind(id, now - 3 * 864e5, JSON.stringify(by[id].map((r) => r.d + ':' + r.t))).run(); // 確かめ終わった動きと、3日より前の残りを消す
   }
   if (changed) await markDirty(env);
   return json(await exportAll(env, now, false));
