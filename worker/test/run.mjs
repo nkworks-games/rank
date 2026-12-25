@@ -136,6 +136,17 @@ ok('皿：100件をこえたら100位が線。同じ記録は送れず、少し�
   const res = Object.entries(e.games).flatMap(([g, x]) => x.pending.map((y) => ({ g, d: y.d, t: y.t, ok: true, v: y.v }))); q = 0; await ver(res);
   ok('5つの表ぜんぶに確かめ待ちがあっても、表の読み書きは1回50まで', busy === 5 && q <= 40, [busy, q]); env.DB.prepare = p0; }
 // 勇者が、家に入ってきました。：今日と歴代の両方・動きつき・整理券の時間
+{ const SG = 'shinpin-sofa', b36 = (x) => x.toString(36), code = (n, k = 900, body = 'A'.repeat(6000)) => `1.${b36(n)}.${b36(k)}.${body}`; clock += 864e5; clock = Math.floor(clock / 864e5) * 864e5 + 2 * 3600e3; await cron(); // 日本時間 11:00
+  const go = (i, v, extra = {}) => send({ g: SG, v, c: code(6000), n: [i % 40, 3], d: dev(700 + i), t: tok(), ...extra }), big = () => db.prepare('SELECT COUNT(*) n FROM replays WHERE game = ?').get(SG).n;
+  ok('ソファ：動きがない・形がちがう・短すぎる・長すぎる記録は断る', (await Promise.all([{ c: undefined }, { c: '1.zz' }, { c: code(60) }, { c: code(72001) }, { c: code(6000, 13000) }, { c: code(6000, 900, 'あ') }].map((x, i) => go(i, 8000, x)))).every((r) => r.why === 'value'));
+  ok('ソファ：100％こえ・整数でない記録は断る', (await go(1, 10001)).why === 'value' && (await go(1, 87.5)).why === 'value'); ok('ソファ：20KBをこえる送信は断る', (await go(1, 8000, { c: code(6000, 900, 'A'.repeat(20000)) })).st === 413);
+  ok('ソファ：始めた日の午前は、40％から', (await go(1, 3999)).why === 'line');
+  const a = await go(1, 8766), b = await go(2, 8123); ok('ソファ：今日と歴代の両方にのる', a.saved && a.today.mine.r === 1 && a.all.mine.r === 1 && b.today.mine.v === 8123 && b.all.mine.v === 8123, [a.today.mine, b.all.mine]);   // 順位は、確かめ済みの人だけで数える（ほかのゲームと同じ）
+  ok('ソファ：表には動きを入れず、別の置き場に置く', big() === 2 && !db.prepare("SELECT data FROM boards WHERE game = ? AND kind = 'today'").get(SG).data.includes('AAAA'));
+  let x = (await exp()).games[SG]; ok('ソファ：自動処理に、動きつきで渡る', x.pending.length === 2 && x.pending.every((p) => p.c === code(6000)) && !x.today.length);
+  x = (await ver(x.pending.map((p) => ({ g: SG, d: p.d, t: p.t, ok: p.v === 8766, v: p.v })))).games[SG]; ok('ソファ：合った記録だけ公開され、確かめた動きは消える', x.today.length === 1 && x.all.length === 1 && x.today[0].v === 8766 && big() === 0);
+  clock += 864e5; await cron(); x = (await exp()).games[SG]; ok('ソファ：次の日は、今日が空になって歴代は残る', !x.today.length && x.all.length === 1);
+}
 { const YG = 'yuusha-ie', b36 = (x) => x.toString(36), code = (n, r = 0, body = 'A'.repeat(4800)) => `1.${b36(n)}.${b36(r)}.${b36(r ? 12345 : 0)}.${b36(2000)}.${body}`; clock += 864e5; clock = Math.floor(clock / 864e5) * 864e5 + 2 * 3600e3; await cron(); // 日本時間 11:00
   const ticks = (v) => (v >= 100000 ? 10800 : Math.ceil(v * 1.2)) + 60, send2 = (i, v, x = {}) => { const { late = 0, n = ticks(v), r = 0, ...y } = x, t = tok(); tsAt[t] = clock - ((n - r) / 120 + 6 + late) * 1000; return send({ g: YG, v, c: code(n, r), n: [i % 40, (i * 7) % 40], d: dev(i), t, ...y }); };
   const rows = () => db.prepare('SELECT * FROM replays').all(), seed = async (t) => new DataView(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('nkw-seed:' + t))).getUint32(0);
