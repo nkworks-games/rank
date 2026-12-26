@@ -26,6 +26,10 @@ GAMES['yuusha-ie'] = { order: 'high', min: 0, max: 200999, play: { hz: 120, sec:
 // drag：指の動きを丸ごと受け取り、自動処理が本物のページの計算で運び直して確かめる（max＝つかんで動かした刻みの上限。120刻み＝1秒）。家は全員同じなので、整理券はいらない。動きは replays に置き、確かめたら消す（今日の部屋の1位の分だけは、次の日に「きのうの1位の運び方」で見せるので残す）
 GAMES['shinpin-sofa'] = { order: 'high', min: 100, max: 10000, drag: { max: 72000 }, timeCheck: null, firstLine: 4000, replay: true, body: 20000, boards: 'all' };
 GAMES['shinpin-sofa-day'] = { ...GAMES['shinpin-sofa'], firstLine: 3000, boards: 'day' };
+// ナット削り（nut-kezuri＝丸さ・nut-kezuri-hoso＝細さ。どちらも歴代だけ）。v は 丸さ＝％×100（9738＝97.38％）、細さ＝1100000−いちばん細い所（1/10000mm。1096582＝0.3418mm。丸さ90％以上で、切れていない指輪だけ）。どちらも大きいほど上。
+// hold：「押す・離すが続いた長さ」の列を受け取り、自動処理が本物のページの計算で削り直して確かめる（max＝刻みの上限。120刻み＝1秒、len＝文字の上限）。長くても3.6KBほどなので、皿はじきと同じく表の中に置き、確かめたら消す
+GAMES['nut-kezuri'] = { order: 'high', min: 5000, max: 9990, hold: { max: 216000, len: 3600 }, timeCheck: null, firstLine: 7000, replay: true, body: 8000, boards: 'all' };
+GAMES['nut-kezuri-hoso'] = { ...GAMES['nut-kezuri'], min: 1058000, max: 1097000, firstLine: 1080000 }; // 始まりの線は 2.0000mm
 const MOVIE = (g) => !!(g.play || g.drag); // 動きを丸ごと送るゲームか
 const top1 = (g, list) => list.filter((e) => e.k === 1).sort(better(g))[0]; // 確かめ済みの1位
 const KINDS = (g) => (g.boards === 'all' ? ['all'] : g.boards === 'day' ? ['today', 'yday'] : ['today', 'all', 'yday']); // そのゲームが持つ表だけを読む（1回に使える表の読み書きは50まで）
@@ -94,6 +98,10 @@ function okPlay(s, v, p) { // 動きの文字「決まりの版.刻みの数.番
 function okDrag(s, p) { // 指の動きの文字「決まりの版.刻みの数.動きの数.動き」の形。本当に届くか・何％かは、自動処理が運び直して確かめる
   const m = typeof s === 'string' && s.length <= 17100 && /^[0-9a-z]{1,3}\.([0-9a-z]{1,4})\.([0-9a-z]{1,4})\.[A-Za-z0-9_-]+$/.exec(s); if (!m) return false;
   const n = parseInt(m[1], 36), k = parseInt(m[2], 36); return n >= 120 && n <= p.max && k > 0 && k <= n * 2 + 8;
+}
+function okHold(s, p) { // 押し方の文字「決まりの版.始まりの向き.刻みの数.続きの数.中身」の形。本当にその丸さ・細さになるかは、自動処理が削り直して確かめる
+  const m = typeof s === 'string' && s.length <= p.len && /^[0-9a-z]{1,3}\.([0-9a-z]{1,2})\.([0-9a-z]{1,4})\.([0-9a-z]{1,4})\.([A-Za-z0-9_-]+)$/.exec(s); if (!m) return false;
+  const a = parseInt(m[1], 36), n = parseInt(m[2], 36), k = parseInt(m[3], 36); return a < 720 && n >= 120 && n <= p.max && k >= 2 && k <= m[4].length;
 }
 const okPace = (el, q, p) => { const need = ((q.n - q.r) / p.hz) * 1000; return el >= need - 3000 && el <= need + (q.r ? 30000 : 65000); }; // 整理券をもらってから届くまでの時間が、遊んだ長さと合うか（早すぎる＝作り物、遅すぎる＝時間をのばして遊んだ）
 async function seedOf(t) { return new DataView(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('nkw-seed:' + t))).getUint32(0); } // 整理券の番号（nk-rank.js の ticket と同じ作り方）
@@ -233,10 +241,11 @@ async function submit(req, env, now) {
   if (g.moves && !okMoves(b.c, v, g.moves)) return json({ ok: false, why: 'value' }, 400);
   if (g.play) { const q = okPlay(b.c, v, g.play); if (!q) return json({ ok: false, why: 'value' }, 400); if (!okPace(now - tv.at, q, g.play)) return json({ ok: false, why: 'time' }, 400); }
   if (g.drag && !okDrag(b.c, g.drag)) return json({ ok: false, why: 'value' }, 400);
+  if (g.hold && !okHold(b.c, g.hold)) return json({ ok: false, why: 'value' }, 400);
   if (!okWords(n)) return json({ ok: false, why: 'name' }, 400);
   const nk = await env.DB.prepare("SELECT s FROM names WHERE d = ? AND x = 0 AND s <> ''").bind(b.d).first(); // 打った名前があれば、記録につける（名前は setName で確かめ済み）
   // 線と保存（版番号がずれたら読み直してやり直す）
-  const e = { v, n, s: nk ? nk.s : undefined, d: b.d, c: g.cuts || g.moves ? b.c : undefined, t: now, k: g.replay ? 0 : 1, h: await hashId(b.d) }, none = { list: [], mine: null };
+  const e = { v, n, s: nk ? nk.s : undefined, d: b.d, c: g.cuts || g.moves || g.hold ? b.c : undefined, t: now, k: g.replay ? 0 : 1, h: await hashId(b.d) }, none = { list: [], mine: null };
   let kept = !MOVIE(g); const keep = async () => { if (!kept) { await env.DB.prepare('INSERT OR REPLACE INTO replays (game, k, t, s, c) VALUES (?, ?, ?, ?, ?)').bind(b.g, b.d + ':' + now, now, await seedOf(b.t), b.c).run(); kept = true; } }; // 動きを先に置いてから、表にのせる
   if (g.boards === 'all') { // 歴代だけのゲーム
     for (let i = 0; i < 10; i++) {
@@ -300,7 +309,7 @@ async function verify(req, env, now) {
         const bd = await readBoard(env, id, kind); if (!bd.exists) break; let ch = false;
         for (const r of by[id]) {
           const j = bd.list.findIndex((e) => e.d === r.d && e.t === r.t); if (j < 0) continue;
-          if (r.ok && r.v === bd.list[j].v) { if (bd.list[j].k !== 1) { bd.list[j].k = 1; if (GAMES[id].moves) delete bd.list[j].c; ch = true; } }
+          if (r.ok && r.v === bd.list[j].v) { if (bd.list[j].k !== 1) { bd.list[j].k = 1; if (GAMES[id].moves || GAMES[id].hold) delete bd.list[j].c; ch = true; } }
           else { bd.list.splice(j, 1); ch = true; } // 再生した結果と合わない記録は消す
         }
         if (GAMES[id].boards === 'day') { const q = top1(GAMES[id], bd.list); if (q) hold.push(q.d + ':' + q.t); }

@@ -15,7 +15,7 @@ for (const [g, d] of Object.entries(data.games)) {
   try { replay = await (await import(`../games/${g}.mjs`)).makeReplay(SITE); } catch (e) { console.log(`再生の準備ができない（${g}）：${e.message}。確かめ前のまま残す`); continue; }
   for (const e of d.pending) { const v = replay(e.c, e.day || 0, e); results.push({ g, d: e.d, t: e.t, ok: v !== null && v === e.v, v }); if (v !== e.v) console.log(`合わない記録を消す（${g}）：送られた ${e.v} / 再生 ${v}`); }
 }
-if (results.length) data = await api('verify', { results });
+for (const g of new Set(results.map((r) => r.g))) data = await api('verify', { results: results.filter((r) => r.g === g) }); // 1ゲームずつ返す（受付係が1回に表を読み書きできるのは50回まで。まとめて返すと、表が増えた時にこえる）
 let pub = null; try { pub = await fetch(SITE + '/rank/index.json?m=' + Date.now()).then((r) => (r.ok ? r.json() : null)); } catch { pub = null; } // いま公開中の物（書き出す前に読む）
 fs.mkdirSync(OUT, { recursive: true });
 const updated = Date.now();
