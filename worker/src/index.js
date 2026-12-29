@@ -35,7 +35,11 @@ GAMES['nut-kezuri-hoso'] = { ...GAMES['nut-kezuri'], min: 1058000, max: 1097000,
 //   いつもの障子は、並びが整理券（人間確認の券）の番号で決まるので、楽な並びをえらんで送ることはできない。今日の障子は全員同じ並びなので、整理券はいらない。動きは replays に置き、確かめたら消す
 GAMES['shoji-buchinuki'] = { order: 'high', min: 7e9, max: 2e13, dash: { hz: 120, max: 72000, top: 48, late: 2400 }, timeCheck: null, firstLine: 100e9, replay: true, body: 20000, boards: 'all' };
 GAMES['shoji-buchinuki-day'] = { ...GAMES['shoji-buchinuki'], dash: { hz: 120, max: 72000, top: 48, late: 0 }, firstLine: 50e9, boards: 'day' };
-const MOVIE = (g) => !!(g.play || g.drag || g.dash); // 動きを丸ごと送るゲームか
+// 観客の波でサーフィン（今日と歴代の両方）。v は 運ばれた人数（はじめの4分まで。1列進むと3人ふえる）。大きいほど上。
+// wave：指の動きを丸ごと受け取り、自動処理が本物のページの計算で乗り直して確かめる（hz＝1秒の刻み、max＝刻みの上限＝4分、late＝整理券が届くまでの刻みの上限、slow・fast＝波のいちばんおそい・速い時の1秒の列、rest＝着地の「止め」とスローの分だけ、実際の時間がのびる割合の上限）
+//   席の並びは整理券（人間確認の券）の番号で決まるので、楽な並びをえらんで送ることはできない。前に落ちた席（最大30人が助けてくれる）も、動きといっしょに届く。動きは replays に置き、確かめたら消す
+GAMES['kankyaku-surfin'] = { order: 'high', min: 3, max: 21600, wave: { hz: 120, max: 28800, late: 2400, slow: 20, fast: 30, rest: 0.2 }, timeCheck: null, firstLine: 1000, replay: true, body: 20000 };
+const MOVIE = (g) => !!(g.play || g.drag || g.dash || g.wave); // 動きを丸ごと送るゲームか
 const top1 = (g, list) => list.filter((e) => e.k === 1).sort(better(g))[0]; // 確かめ済みの1位
 const KINDS = (g) => (g.boards === 'all' ? ['all'] : g.boards === 'day' ? ['today', 'yday'] : ['today', 'all', 'yday']); // そのゲームが持つ表だけを読む（1回に使える表の読み書きは50まで）
 const NAME_A = 40, NAME_B = 40;        // 名前の言葉の数（nk-rank.js の言葉の数と同じにする）
@@ -109,11 +113,16 @@ function okDash(s, v, p) { // 指の動きの文字「決まりの版.刻みの�
   const n = parseInt(m[1], 36), r = parseInt(m[2], 36), k = parseInt(m[5], 36); if (!(n > 0 && n <= p.max && r <= p.late && r <= n && k <= n)) return null;
   if (!p.late && (m[3] !== '0' || m[4] !== '0')) return null; return Math.floor(v / 1e9) <= (n / p.hz) * p.top + 5 ? { n, r } : null; // ありえない速さ
 }
+function okWave(s, v, p) { // 指の動きの文字「決まりの版.刻みの数.番号の並びに変わった刻み.それまでの種.動きの数.前に落ちた席（3文字ずつ30人まで）.前回落ちた所.動き」の形と、記録とのつじつま。合えば { n, r }。本当にその人数になるかは、自動処理が乗り直して確かめる
+  const m = typeof s === 'string' && s.length <= 17100 && /^[0-9a-z]{1,3}\.([0-9a-z]{1,4})\.([0-9a-z]{1,4})\.([0-9a-z]{1,7})\.([0-9a-z]{1,4})\.((?:[0-9a-z]{3}){0,30})\.([0-9a-z]{1,5})\.[A-Za-z0-9_-]*$/.exec(s); if (!m) return null;
+  const n = parseInt(m[1], 36), r = parseInt(m[2], 36), k = parseInt(m[4], 36), sec = n / p.hz; if (!(n > 0 && n <= p.max && r <= p.late && r <= n && k <= n)) return null;
+  return v % 3 === 0 && v / 3 >= sec * p.slow - 2 && v / 3 <= sec * p.fast + 2 ? { n, r } : null; // 波の速さは決まっているので、時間に合わない人数はありえない
+}
 function okHold(s, p) { // 押し方の文字「決まりの版.始まりの向き.刻みの数.続きの数.中身」の形。本当にその丸さ・細さになるかは、自動処理が削り直して確かめる
   const m = typeof s === 'string' && s.length <= p.len && /^[0-9a-z]{1,3}\.([0-9a-z]{1,2})\.([0-9a-z]{1,4})\.([0-9a-z]{1,4})\.([A-Za-z0-9_-]+)$/.exec(s); if (!m) return false;
   const a = parseInt(m[1], 36), n = parseInt(m[2], 36), k = parseInt(m[3], 36); return a < 720 && n >= 120 && n <= p.max && k >= 2 && k <= m[4].length;
 }
-const okPace = (el, q, p) => { const need = ((q.n - q.r) / p.hz) * 1000; return el >= need - 3000 && el <= need + (q.r > 1 ? 30000 : 65000); }; // 整理券をもらってから届くまでの時間が、遊んだ長さと合うか（早すぎる＝作り物、遅すぎる＝時間をのばして遊んだ）
+const okPace = (el, q, p) => { const need = ((q.n - q.r) / p.hz) * 1000; return el >= need - 3000 && el <= need * (1 + (p.rest || 0)) + (q.r > 1 ? 30000 : 65000); }; // 整理券をもらってから届くまでの時間が、遊んだ長さと合うか（早すぎる＝作り物、遅すぎる＝時間をのばして遊んだ）
 async function seedOf(t) { return new DataView(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('nkw-seed:' + t))).getUint32(0); } // 整理券の番号（nk-rank.js の ticket と同じ作り方）
 
 // ===== [SEC:NICK] =====  自分で打つ名前（ひらがな・カタカナ・のばす棒だけ）
@@ -251,6 +260,7 @@ async function submit(req, env, now) {
   if (g.moves && !okMoves(b.c, v, g.moves)) return json({ ok: false, why: 'value' }, 400);
   if (g.play) { const q = okPlay(b.c, v, g.play); if (!q) return json({ ok: false, why: 'value' }, 400); if (!okPace(now - tv.at, q, g.play)) return json({ ok: false, why: 'time' }, 400); }
   if (g.dash) { const q = okDash(b.c, v, g.dash); if (!q) return json({ ok: false, why: 'value' }, 400); if (g.dash.late && !okPace(now - tv.at, q, g.dash)) return json({ ok: false, why: 'time' }, 400); }
+  if (g.wave) { const q = okWave(b.c, v, g.wave); if (!q) return json({ ok: false, why: 'value' }, 400); if (!okPace(now - tv.at, q, g.wave)) return json({ ok: false, why: 'time' }, 400); }
   if (g.drag && !okDrag(b.c, g.drag)) return json({ ok: false, why: 'value' }, 400);
   if (g.hold && !okHold(b.c, g.hold)) return json({ ok: false, why: 'value' }, 400);
   if (!okWords(n)) return json({ ok: false, why: 'name' }, 400);
