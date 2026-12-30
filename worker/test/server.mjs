@@ -16,6 +16,7 @@ http.createServer(async (q, s) => {
   if (u.pathname === '/yuusha-ie/') { s.writeHead(200, { 'content-type': 'text/html' }); s.end(fs.readFileSync(process.env.YUUSHA_HTML)); return; }
   if (u.pathname === '/nut-kezuri/') { s.writeHead(200, { 'content-type': 'text/html' }); s.end(fs.readFileSync(process.env.NUT_HTML)); return; }
   if (u.pathname === '/shinpin-sofa/') { s.writeHead(200, { 'content-type': 'text/html' }); s.end(fs.readFileSync(process.env.SOFA_HTML)); return; }
+  if (u.pathname === '/mou-ippo/') { s.writeHead(200, { 'content-type': 'text/html' }); s.end(fs.readFileSync(process.env.MOU_HTML)); return; }
   if (u.pathname === '/kankyaku-surfin/') { s.writeHead(200, { 'content-type': 'text/html' }); s.end(fs.readFileSync(process.env.KANKYAKU_HTML)); return; }
   if (u.pathname === '/assets/nk-rank.js') { s.writeHead(200, { 'content-type': 'text/javascript' }); s.end(fs.readFileSync(new URL('../../client/nk-rank.js', import.meta.url))); return; }
   if (u.pathname.startsWith('/rank/')) { const f = SITE_DIR + '/' + u.pathname.slice(6); if (fs.existsSync(f)) { s.writeHead(200, { 'content-type': 'application/json' }); s.end(fs.readFileSync(f)); return; } }
