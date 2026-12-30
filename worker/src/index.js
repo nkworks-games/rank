@@ -39,6 +39,10 @@ GAMES['shoji-buchinuki-day'] = { ...GAMES['shoji-buchinuki'], dash: { hz: 120, m
 // wave：指の動きを丸ごと受け取り、自動処理が本物のページの計算で乗り直して確かめる（hz＝1秒の刻み、max＝刻みの上限＝4分、late＝整理券が届くまでの刻みの上限、slow・fast＝波のいちばんおそい・速い時の1秒の列、rest＝着地の「止め」とスローの分だけ、実際の時間がのびる割合の上限）
 //   席の並びは整理券（人間確認の券）の番号で決まるので、楽な並びをえらんで送ることはできない。前に落ちた席（最大30人が助けてくれる）も、動きといっしょに届く。動きは replays に置き、確かめたら消す
 GAMES['kankyaku-surfin'] = { order: 'high', min: 3, max: 21600, wave: { hz: 120, max: 28800, late: 2400, slow: 20, fast: 30, rest: 0.2 }, timeCheck: null, firstLine: 1000, replay: true, body: 20000 };
+// もう一歩、前へ。（mou-ippo＝一歩まえ・今日と歴代の両方／mou-ippo-ushiro＝一歩うしろ・歴代だけ）。v は 的に当たっていた秒数×100（1956＝19.56秒。22秒のうち何秒か＋最後の一滴の1秒）。大きいほど上。
+// drag：指の動きを丸ごと受け取り、自動処理が本物のページの計算で遊び直して確かめる（max＝持ち始めてから終わるまでの刻みの上限。120刻み＝1秒）。起きることは全員同じなので、整理券はいらない。動きは replays に置き、確かめたら消す
+GAMES['mou-ippo'] = { order: 'high', min: 100, max: 2200, drag: { max: 4200 }, timeCheck: null, firstLine: 800, replay: true, body: 20000 };
+GAMES['mou-ippo-ushiro'] = { ...GAMES['mou-ippo'], firstLine: 800, boards: 'all' };
 const MOVIE = (g) => !!(g.play || g.drag || g.dash || g.wave); // 動きを丸ごと送るゲームか
 const top1 = (g, list) => list.filter((e) => e.k === 1).sort(better(g))[0]; // 確かめ済みの1位
 const KINDS = (g) => (g.boards === 'all' ? ['all'] : g.boards === 'day' ? ['today', 'yday'] : ['today', 'all', 'yday']); // そのゲームが持つ表だけを読む（1回に使える表の読み書きは50まで）
