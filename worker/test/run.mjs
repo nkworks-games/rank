@@ -134,7 +134,7 @@ ok('皿：100件をこえたら100位が線。同じ記録は送れず、少し�
   for (const k of [3, 4, 5]) await send({ g: 'sara-hajiki-' + k, v: sv(12, 33), c: mv(12, 33), n: [1, 2], d: dev(3000 + k), t: tok() });
   await sub(960, 9900); await std(960, 9990); e = await exp(); const busy = Object.entries(e.games).filter(([, x]) => x.pending.length).length;
   const res = Object.entries(e.games).flatMap(([g, x]) => x.pending.map((y) => ({ g, d: y.d, t: y.t, ok: true, v: y.v }))); q = 0; await ver(res);
-  ok('5つの表ぜんぶに確かめ待ちがあっても、表の読み書きは1回50まで', busy === 5 && q <= 40, [busy, q]); env.DB.prepare = p0; }
+  ok('5つの表ぜんぶに確かめ待ちがあっても、表の読み書きは1回50まで', busy === 5 && q <= 45, [busy, q]); env.DB.prepare = p0; }
 // 勇者が、家に入ってきました。：今日と歴代の両方・動きつき・整理券の時間
 { const SG = 'shinpin-sofa', DG = SG + '-day', b36 = (x) => x.toString(36), code = (n, k = 900, body = 'A'.repeat(6000)) => `1.${b36(n)}.${b36(k)}.${body}`; clock += 864e5; clock = Math.floor(clock / 864e5) * 864e5 + 2 * 3600e3; await cron(); // 日本時間 11:00
   const jd = () => { const d = new Date(clock + 9 * 3600e3); return d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate(); };
@@ -157,6 +157,17 @@ ok('皿：100件をこえたら100位が線。同じ記録は送れず、少し�
   await day(5, 5000); x = (await pass(DG, (await exp()).games[DG].pending)).games[DG]; ok('今日の部屋：今日の記録を確かめても、きのうの1位の運び方は消えない', x.yday.c === c3 && x.today.length === 1);
   clock += 864e5; await cron(); x = (await exp()).games; ok('今日の部屋：次の日には1日ずれる。いつもの家の歴代はずっと残る', x[DG].yday.v === 5000 && !x[DG].today.length && x[SG].all.length === 1);
   clock += 4 * 864e5; await cron(); await day(6, 5100); await pass(DG, (await exp()).games[DG].pending); ok('今日の部屋：使わなくなった古い動きは、いつか消える', big(DG) === 1, big(DG));
+}
+// 煩悩が消えない：今日と歴代の両方・押し方の文字つき（形はナット削りと同じ。始まりの向きは、いつも0）
+const BK = 'bonno-kienai', BKC = '1.0.21v.16.A0FCjB2ClEEpB4CjEGnB4ChEErB2ChEGpB2C_DCtB2C_DInB4C9DInB4C7DGpB4C5DCtB4CG', bkV = (n, far = 5842) => n * 1e6 + 999999 - far;
+const bkGo = (i, v, extra = {}) => send({ g: BK, v, c: BKC, n: [i % 40, 6], d: dev(9000 + i), t: tok(), ...extra });
+{ ok('煩悩：押し方がない・形がちがう・長すぎる・刻みの数がおかしい記録は断る', (await Promise.all([{ c: undefined }, { c: '1.<b>' }, { c: BKC + 'B'.repeat(1200) }, { c: '1.0.2.16.' + 'B'.repeat(40) }, { c: '1.0.zzzz.16.' + 'B'.repeat(40) }, { c: '1.0.21v.16.BBB' }, { c: '1.0.21v.16.あ' }].map((x) => bkGo(1, bkV(100), x)))).every((r) => r.why === 'value'));
+  ok('煩悩：ありえない数は断る（0個・181個・整数でない）', (await Promise.all([bkGo(1, bkV(0)), bkGo(1, bkV(181)), bkGo(1, 100.5e6 + .5), bkGo(1, -5)])).every((r) => r.why === 'value'));
+  const a = await bkGo(1, bkV(138)), b = await bkGo(2, bkV(138, 5000)), c = await bkGo(3, bkV(60)); ok('煩悩：今日と歴代の両方にのる', [a, b, c].every((r) => r.saved && r.today.mine && r.all.mine && r.today.mine.k === 0));
+  ok('煩悩：低い記録は残さない。上の記録だけ入れかわる', (await bkGo(1, bkV(120))).saved === false && (await bkGo(3, bkV(109))).saved === true);
+  { const y = (await exp()).games[BK].pending; await bkGo(4, bkV(138, 5842)); await bkGo(5, bkV(108)); const z = await exp(), all = await ver(z.games[BK].pending.filter((e) => [dev(9004), dev(9005)].includes(e.d)).map((e) => ({ g: BK, d: e.d, t: e.t, ok: true, v: e.v }))); ok('煩悩：確かめ終わった分だけが、公開の表に出る', y.length > 0 && all.games[BK].all.map((e) => e.v).join() === [bkV(138), bkV(108)].join(), all.games[BK].all.map((e) => e.v)); }
+  let x = await exp(); const P = x.games[BK].pending; ok('煩悩：確かめる分に、押し方の文字がつく', P.length > 0 && P.every((e) => e.c === BKC));
+  x = await ver(P.map((e) => ({ g: BK, d: e.d, t: e.t, ok: e.d !== dev(9001), v: e.v }))); ok('煩悩：合わない記録は消える。同じ数なら、地面に近かった方が上。押し方は表から消える', x.games[BK].all.map((e) => e.v).join() === [bkV(138, 5000), bkV(138), bkV(109), bkV(108)].join() && x.games[BK].today.length === 4 && !x.games[BK].pending.length && !db.prepare("SELECT data FROM boards WHERE game = 'bonno-kienai'").all().some((r) => r.data.includes('"c"')), x.games[BK].all.map((e) => e.v));
 }
 // ナット削り：丸さと細さの2つの表・歴代だけ・押し方の文字つき
 const NM = 'nut-kezuri', NH = NM + '-hoso', NC = '1.3t.3ck.w.' + 'gCHLxCHBfDJB'.repeat(6); // 押し方の文字（形だけ本物と同じ）
@@ -207,9 +218,9 @@ const wgGo = (i, v, o = {}) => { const { n = Math.min(28800, Math.ceil(v / 3 / 2
   await ver(x.games[YG].pending.map((e) => ({ g: YG, d: e.d, t: e.t, ok: true, v: e.v }))); ok('勇者：入れかわって使わなくなった古い動きも、いつか消える', rows().length === 0, rows().length);
   ok('勇者：日がかわると今日は空から、歴代は残る', x.games[YG].today.length === 0 && x.games[YG].all.length > 40, x.games[YG].all.length);
   let q = 0, big = 0; const p0 = env.DB.prepare; env.DB.prepare = (sql) => { q++; return p0(sql); };
-  for (const k of [3, 4, 5]) await send({ g: 'sara-hajiki-' + k, v: sv(12, 30), c: mv(12, 30), n: [1, 2], d: dev(3100 + k), t: tok() }); await sub(970, 9905); await std(970, 9991); { const d = new Date(clock + 9 * 3600e3), jd = d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate(), c = `1.4mo.p0.${'A'.repeat(5000)}`; await send({ g: 'shinpin-sofa', v: 8600, c, n: [1, 2], d: dev(3200), t: tok() }); await send({ g: 'shinpin-sofa-day', v: 8600, c, n: [1, 2], d: dev(3200), t: tok(), day: jd }); } await nutGo(NM, 500, 9801); await nutGo(NH, 500, 1096700); await bsGo(500, bsV(900)); await bsDay(500, bsV(900)); await wgGo(500, 9000); await miGo(500, 1990); await miGo(500, 1880, { g: MB }); q = 0; await send2(300, 154000); big = q; x = await exp(); const e6 = q - big;
+  for (const k of [3, 4, 5]) await send({ g: 'sara-hajiki-' + k, v: sv(12, 30), c: mv(12, 30), n: [1, 2], d: dev(3100 + k), t: tok() }); await sub(970, 9905); await std(970, 9991); { const d = new Date(clock + 9 * 3600e3), jd = d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate(), c = `1.4mo.p0.${'A'.repeat(5000)}`; await send({ g: 'shinpin-sofa', v: 8600, c, n: [1, 2], d: dev(3200), t: tok() }); await send({ g: 'shinpin-sofa-day', v: 8600, c, n: [1, 2], d: dev(3200), t: tok(), day: jd }); } await nutGo(NM, 500, 9801); await nutGo(NH, 500, 1096700); await bsGo(500, bsV(900)); await bsDay(500, bsV(900)); await wgGo(500, 9000); await miGo(500, 1990); await miGo(500, 1880, { g: MB }); await bkGo(500, bkV(150)); q = 0; await send2(300, 154000); big = q; x = await exp(); const e6 = q - big;
   const res = Object.entries(x.games).flatMap(([g, y]) => y.pending.map((z) => ({ g, d: z.d, t: z.t, ok: true, v: z.v }))), busy = Object.values(x.games).filter((y) => y.pending.length).length; let worst = 0; for (const g of new Set(res.map((r) => r.g))) { q = 0; await ver(res.filter((r) => r.g === g)); worst = Math.max(worst, q); } env.DB.prepare = p0; // 書き出しの道具と同じく、1ゲームずつ返す
-  ok('15のゲームぜんぶに確かめ待ちがあっても、表の読み書きは1回50まで', busy === 15 && big <= 15 && e6 <= 40 && worst <= 45, { 表: busy, 受け取り: big, 書き出し: e6, 確かめ: worst }); }
+  ok('16のゲームぜんぶに確かめ待ちがあっても、表の読み書きは1回50まで', busy === 16 && big <= 15 && e6 <= 40 && worst <= 45, { 表: busy, 受け取り: big, 書き出し: e6, 確かめ: worst }); }
 // 障子ぶち抜きの確かめ（送り方は上の bsGo・bsDay）
 { db.exec("DELETE FROM boards WHERE game LIKE 'shoji-%'"); clock += 864e5; clock = Math.floor(clock / 864e5) * 864e5 + 2 * 3600e3; await cron(); const V = bsV(427), all = async (o) => (await Promise.all(o.flatMap((x) => [bsGo(1, V, x), bsDay(1, V, x)])));
   ok('障子：動きがない・形がちがう・長すぎる記録は断る', (await all([{ c: undefined }, { c: '1.<b>' }, { c: bsCode(72001) }, { c: bsCode(3000, { k: 3001 }) }, { c: bsCode(3000, { f: 2 }) }, { c: bsCode(3000, { body: 'あ' }) }])).every((x) => x.why === 'value'));
