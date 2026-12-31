@@ -43,6 +43,9 @@ GAMES['kankyaku-surfin'] = { order: 'high', min: 3, max: 21600, wave: { hz: 120,
 // drag：指の動きを丸ごと受け取り、自動処理が本物のページの計算で遊び直して確かめる（max＝持ち始めてから終わるまでの刻みの上限。120刻み＝1秒）。起きることは全員同じなので、整理券はいらない。動きは replays に置き、確かめたら消す
 GAMES['mou-ippo'] = { order: 'high', min: 100, max: 2200, drag: { max: 4200 }, timeCheck: null, firstLine: 800, replay: true, body: 20000 };
 GAMES['mou-ippo-ushiro'] = { ...GAMES['mou-ippo'], firstLine: 800, boards: 'all' };
+// 煩悩が消えない（今日と歴代の両方）。v は 消した煩悩の数×100万＋近さ（138994157＝138個＝悟り＋30。近さ＝999999−10打のすき間の合計（1/10mm）。同じ数なら、頭が地面に近かった方が上）。大きいほど上。
+// hold：ナット削りと同じく「押す・離すが続いた長さ」の列を受け取り、自動処理が本物のページの計算で撞き直して確かめる（max＝刻みの上限＝5分、len＝文字の上限。始まりの向きは、いつも0）。起きることは全員同じなので、整理券はいらない。始まりの線は54個（半分消したら）
+GAMES['bonno-kienai'] = { order: 'high', min: 1e6, max: 180999999, hold: { max: 36000, len: 1200 }, timeCheck: null, firstLine: 54e6, replay: true };
 const MOVIE = (g) => !!(g.play || g.drag || g.dash || g.wave); // 動きを丸ごと送るゲームか
 const top1 = (g, list) => list.filter((e) => e.k === 1).sort(better(g))[0]; // 確かめ済みの1位
 const KINDS = (g) => (g.boards === 'all' ? ['all'] : g.boards === 'day' ? ['today', 'yday'] : ['today', 'all', 'yday']); // そのゲームが持つ表だけを読む（1回に使える表の読み書きは50まで）
